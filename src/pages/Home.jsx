@@ -16,7 +16,7 @@ import { fmt, todayLabel } from "@/utils/format";
 const modes = [
   { id: "quick", title: "Quick Play", text: "10 questions · 5 min", icon: "bolt", color: "yellow", tag: "Popular" },
   { id: "solo", title: "Solo Challenge", text: "Pick any topic", icon: "star", color: "pink", tag: "" },
-  { id: "friends", title: "Play with Friends", text: "Create or join a room", icon: "users", color: "blue", tag: "Coming soon", soon: true },
+  { id: "friends", title: "Play with Friends", text: "Create or join a room", icon: "users", color: "blue", tag: "New" },
 ];
 
 export default function Home() {
@@ -59,7 +59,7 @@ export default function Home() {
               key={mode.id}
               className={`mode-card ${mode.color}${mode.soon ? " is-soon" : ""}`}
               disabled={mode.soon}
-              onClick={() => (mode.id === "quick" ? navigate(quizPath({ kind: "quick" })) : mode.id === "solo" && openCategories())}
+              onClick={() => (mode.id === "quick" ? navigate(quizPath({ kind: "quick" })) : mode.id === "friends" ? navigate("/friends") : openCategories())}
             >
               <span className="mode-icon">
                 <Icon name={mode.icon} size={25} filled={mode.icon === "star"} />

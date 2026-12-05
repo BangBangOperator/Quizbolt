@@ -14,6 +14,8 @@ import { useToast } from "@/context/ToastContext";
 import { useOpenCategories } from "@/hooks/useNavigation";
 import { QUICK_PLAY_COUNT, completeSession, getLeaderboard, startSession, submitAnswer } from "@/api";
 import { cue } from "@/utils/feedback";
+import { ACHIEVEMENTS, deriveStats, unlockedIds } from "@/utils/achievements";
+import { todayKey } from "@/utils/format";
 import { FEATURED_COUNT, categoryFromSlug, quizPath } from "@/utils/categories";
 
 const LETTERS = ["A", "B", "C", "D"];
@@ -72,7 +74,7 @@ function QuizLoading({ label = "Loading your questions…" }) {
 
 function QuizFlow({ autoStart }) {
   const { categories } = useCatalog();
-  const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz, points, best, initials } = useApp();
+  const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz, points, best, initials, history, unlocked } = useApp();
   const questionTime = prefs.questionTime;
   const onSeeAll = useOpenCategories();
   const navigate = useNavigate();
@@ -84,6 +86,9 @@ function QuizFlow({ autoStart }) {
   const [loadError, setLoadError] = useState(null);
   const requestId = useRef(0);
   const pointsApplied = useRef(false);
+  // a room can fix the difficulty for everyone: /quiz/science?d=hard
+  const forced = new URLSearchParams(location.search).get("d");
+  const forcedLevel = ["easy", "medium", "hard"].includes(forced) ? forced : null;
   const prefsRef = useRef(prefs); // read when a round starts, without re-creating `load`
   prefsRef.current = prefs;
 
@@ -94,7 +99,7 @@ function QuizFlow({ autoStart }) {
     setPhase({ view: "loading", config });
     pointsApplied.current = false;
     try {
-      const session = await startSession({ ...config, difficulty: prefsRef.current.difficulty, questionTime: prefsRef.current.questionTime });
+      const session = await startSession({ ...config, difficulty: forcedLevel ?? prefsRef.current.difficulty, questionTime: prefsRef.current.questionTime });
       if (id === requestId.current) setPhase({ view: "play", config, session });
     } catch (err) {
       if (id === requestId.current) setLoadError(err);
@@ -141,7 +146,18 @@ function QuizFlow({ autoStart }) {
         rankBefore: ranks?.[0] ?? null,
         rankAfter: ranks?.[1] ?? null,
       };
-      completeQuiz({ points: res.points, bestStreak: res.bestStreak });
+      const cats = {};
+      for (const r of res.review) {
+        cats[r.category] ??= [0, 0];
+        cats[r.category][0] += r.correct ? 1 : 0;
+        cats[r.category][1] += 1;
+      }
+      const entry = { t: Date.now(), day: todayKey(), title: res.title, kind: phase.config.kind, difficulty: res.difficulty, correct: res.correct, total: res.total, points: res.points, bestStreak: res.bestStreak, avgTime: res.avgTime, cats };
+      const before = new Set(unlockedIds(deriveStats(history, best)));
+      const after = unlockedIds(deriveStats([...history, entry], { points: Math.max(best.points, res.points), streak: Math.max(best.streak, res.bestStreak) }));
+      const newlyUnlocked = after.filter((id) => !before.has(id) && !unlocked[id]);
+      extra.newlyUnlocked = newlyUnlocked;
+      completeQuiz({ points: res.points, bestStreak: res.bestStreak, entry, newlyUnlocked });
       cue("finish", prefs);
     }
     setPhase((p) => ({ ...p, view: "results", ...res, ...extra }));
@@ -624,7 +640,7 @@ function Play({ session, categories, questionTime, prefs, onFinish, onQuit }) {
 /* -------------------------------------------------------------- Results */
 
 function Results({ result, done, goal, firstName, onReplay, onRetryMissed, retryRound, onExit, exitLabel }) {
-  const { title, review, correct, points, avgTime, total, difficulty, bestStreak, newBest, newStreakBest, totalPoints, rankBefore, rankAfter } = result;
+  const { title, review, correct, points, avgTime, total, difficulty, bestStreak, newBest, newStreakBest, totalPoints, rankBefore, rankAfter, newlyUnlocked = [] } = result;
   const [filter, setFilter] = useState("all"); // "all" | "missed"
   const pct = Math.round((correct / total) * 100);
   const missed = review.filter((r) => !r.correct);
@@ -657,6 +673,18 @@ function Results({ result, done, goal, firstName, onReplay, onRetryMissed, retry
             <div className="badge-row">
               {newBest && <span className="result-badge">🏅 New personal best</span>}
               {newStreakBest && <span className="result-badge">🔥 Best streak: {bestStreak}</span>}
+            </div>
+          )}
+          {newlyUnlocked.length > 0 && (
+            <div className="badge-row" role="status">
+              {newlyUnlocked.map((id) => {
+                const a = ACHIEVEMENTS.find((x) => x.id === id);
+                return (
+                  <span className="result-badge" key={id}>
+                    {a.emoji} Unlocked: {a.title}
+                  </span>
+                );
+              })}
             </div>
           )}
           <p className="subtitle">

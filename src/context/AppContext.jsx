@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { initialsOf, todayKey } from "@/utils/format";
+import { HISTORY_LIMIT } from "@/utils/achievements";
 import { PLAYER_LEVEL, PLAYER_STREAK, START_POINTS, START_QUIZZES } from "@/api/mock/leaderboard";
 
 // Everything about "who is playing": profile, preferences, theme and progress.
@@ -76,10 +77,18 @@ export function AppProvider({ children }) {
     },
   });
 
+  // every finished round (newest last), the achievements unlocked so far, and the optional account
+  const [history, setHistory] = usePersistentState("quiz-history", []);
+  const [unlocked, setUnlocked] = usePersistentState("quiz-achievements", {});
+  const [account, setAccount] = usePersistentState("quiz-account", null);
+  const [onboarded, setOnboarded] = usePersistentState("quiz-onboarded", false);
+
   const setPref = useCallback((key, value) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs]);
 
   const completeQuiz = useCallback(
-    ({ points, bestStreak = 0 }) => {
+    ({ points, bestStreak = 0, entry = null, newlyUnlocked = [] }) => {
+      if (entry) setHistory((h) => [...h, entry].slice(-HISTORY_LIMIT));
+      if (newlyUnlocked.length) setUnlocked((u) => ({ ...u, ...Object.fromEntries(newlyUnlocked.filter((id) => !u[id]).map((id) => [id, Date.now()])) }));
       setBest((b) => ({ points: Math.max(b.points, points), streak: Math.max(b.streak, bestStreak) }));
       setProgress((p) => ({
         points: p.points + points,
@@ -87,7 +96,7 @@ export function AppProvider({ children }) {
         day: todayKey(),
       }));
     },
-    [setProgress, setBest],
+    [setProgress, setBest, setHistory, setUnlocked],
   );
 
   const resetPrefs = useCallback(() => {
@@ -99,7 +108,19 @@ export function AppProvider({ children }) {
   const resetProgress = useCallback(() => {
     setProgress(freshProgress());
     setBest({ points: 0, streak: 0 });
-  }, [setProgress, setBest]);
+    setHistory([]);
+    setUnlocked({});
+  }, [setProgress, setBest, setHistory, setUnlocked]);
+
+  // mock sign-in: remembers the account and uses its name. Guests can still play without one.
+  const signIn = useCallback(
+    (user) => {
+      setAccount({ email: user.email });
+      setName(user.name);
+    },
+    [setAccount, setName],
+  );
+  const signOut = useCallback(() => setAccount(null), [setAccount]);
 
   // follow the OS theme until the person picks one themselves
   useEffect(() => {
@@ -148,10 +169,17 @@ export function AppProvider({ children }) {
       quizzesDone: progress.quizzesDone,
       dailyGoal: DAILY_GOAL,
       best,
+      history,
+      unlocked,
+      account,
+      signIn,
+      signOut,
+      onboarded,
+      setOnboarded,
       completeQuiz,
       resetProgress,
     }),
-    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, best, completeQuiz, resetProgress],
+    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, best, history, unlocked, account, signIn, signOut, onboarded, setOnboarded, completeQuiz, resetProgress],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -29,3 +29,21 @@ export const getLeaderboard = (params) => request(() => server.leaderboard(param
 
 /** -> [{ id, emoji, type, color, title, text, time, unread }] */
 export const getNotifications = () => request(() => server.listNotifications());
+
+/* ------------------------------------------------------------------ auth */
+/** -> { user: { name, email } }. Throws ApiError (validation | email_taken) */
+export const signUp = (payload) => request(() => server.signUp(payload), { latency: 500 });
+/** -> { user: { name, email } }. Throws ApiError (invalid_credentials) */
+export const logIn = (payload) => request(() => server.logIn(payload), { latency: 500 });
+/** -> { sent: true } (identical whether or not the account exists) */
+export const requestPasswordReset = (payload) => request(() => server.requestReset(payload), { latency: 500 });
+
+/* ------------------------------------------------------- friends & rooms */
+/** -> [{ id, name, initials, color, level, online }] */
+export const getFriends = () => request(() => server.listFriends());
+/** room: { code, config: { kind, category?, difficulty }, host, members: [{ id, name, initials, color }] } */
+export const createRoom = (config, host) => request(() => server.createRoom(config, host));
+export const getRoom = (code) => request(() => server.getRoom({ code }), { latency: 80 });
+export const joinRoom = (code, me) => request(() => server.joinRoom({ code }, me));
+export const inviteFriend = (code, friendId) => request(() => server.inviteFriend({ code, friendId }), { latency: 150 });
+export const leaveRoom = (code) => request(() => server.leaveRoom({ code }), { latency: 80 });

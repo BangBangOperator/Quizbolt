@@ -44,7 +44,7 @@ export default function Sidebar({ navActive }) {
         </div>
       </div>
       <div className="sidebar-footer">
-        <button className="profile-mini" onClick={() => navigate("/settings")} aria-label="Open profile settings">
+        <button className="profile-mini" onClick={() => navigate("/profile")} aria-label="Open your profile">
           <span className="avatar avatar-j">{initials}</span>
           <span>
             <strong>{name}</strong>

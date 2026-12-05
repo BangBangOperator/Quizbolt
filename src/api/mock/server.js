@@ -159,6 +159,7 @@ export function finishSession({ sessionId }) {
     const a = session.answers[q.id];
     return {
       id: q.id,
+      category: q.category,
       q: q.q,
       options: q.options,
       picked: a ? a.picked : -1,
@@ -195,3 +196,117 @@ export function listNotifications() {
 }
 
 export { START_QUIZZES };
+
+/* ------------------------------------------------------------------ auth */
+// MOCK ONLY: accounts live in this browser's localStorage and passwords are stored in plain text.
+// A real backend hashes passwords, sets a secure session cookie and sends real emails.
+const ACCOUNTS_KEY = "quiz-mock-accounts";
+const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+function readAccounts() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY)) ?? {};
+  } catch {
+    return {};
+  }
+}
+function writeAccounts(accounts) {
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    /* storage blocked: the account only lives until reload */
+  }
+}
+
+export function signUp({ name, email, password }) {
+  const key = String(email ?? "").trim().toLowerCase();
+  if (!String(name ?? "").trim()) throw new ApiError("Please enter your name.", { code: "validation", status: 422 });
+  if (!emailOk(key)) throw new ApiError("Enter a valid email address.", { code: "validation", status: 422 });
+  if (String(password ?? "").length < 8) throw new ApiError("Use at least 8 characters for your password.", { code: "validation", status: 422 });
+  const accounts = readAccounts();
+  if (accounts[key]) throw new ApiError("An account with this email already exists. Try signing in.", { code: "email_taken", status: 409 });
+  accounts[key] = { name: name.trim().replace(/\s+/g, " "), email: key, password };
+  writeAccounts(accounts);
+  return { user: { name: accounts[key].name, email: key } };
+}
+
+export function logIn({ email, password }) {
+  const key = String(email ?? "").trim().toLowerCase();
+  const account = readAccounts()[key];
+  // same message for "no such account" and "wrong password", so emails can't be probed
+  if (!account || account.password !== password) throw new ApiError("Email or password is incorrect.", { code: "invalid_credentials", status: 401 });
+  return { user: { name: account.name, email: key } };
+}
+
+export function requestReset({ email }) {
+  if (!emailOk(String(email ?? "").trim())) throw new ApiError("Enter a valid email address.", { code: "validation", status: 422 });
+  return { sent: true }; // always "sent": the answer never reveals whether an account exists
+}
+
+/* --------------------------------------------------------------- friends */
+const friendList = [
+  { id: "noah", name: "Noah Kim", initials: "NK", level: 16, online: true },
+  { id: "luca", name: "Luca Ray", initials: "LR", level: 15, online: true },
+  { id: "zoe", name: "Zoe Martin", initials: "ZM", level: 13, online: false },
+  { id: "priya", name: "Priya Nair", initials: "PN", level: 11, online: true },
+  { id: "sam", name: "Sam Rivera", initials: "SR", level: 11, online: false },
+];
+const pastelFor = ["#ffc7d9", "#bcebe0", "#bdddf8", "#ffe7d4", "#fff1bd"];
+
+export function listFriends() {
+  return friendList.map((f, i) => ({ ...f, color: pastelFor[i % pastelFor.length] }));
+}
+
+/* ----------------------------------------------------------------- rooms */
+// A room is a lobby: it holds the quiz settings and who has joined. (Live head-to-head scoring is
+// the real backend's job: it would use websockets.) Invited friends "join" a couple of seconds later.
+const rooms = new Map();
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I, so codes are easy to read aloud
+
+rooms.set("QUIZ1", { code: "QUIZ1", config: { kind: "category", category: "Science", difficulty: "medium" }, host: "Noah Kim", members: [{ id: "noah", name: "Noah Kim", initials: "NK", color: "#bdddf8", joinedAt: 0 }], createdAt: 0 });
+
+function publicRoom(room) {
+  const now = Date.now();
+  return { ...room, members: room.members.filter((m) => m.joinedAt <= now) };
+}
+
+export function createRoom({ kind, category, difficulty }, host) {
+  if (kind === "category" && !bank[category]) throw new ApiError("That category doesn't exist.", { code: "not_found", status: 404 });
+  let code;
+  do code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
+  while (rooms.has(code));
+  const config = { kind: kind === "quick" ? "quick" : "category", ...(kind === "category" ? { category } : {}), difficulty: DIFFICULTIES[difficulty] ? difficulty : "medium" };
+  const room = { code, config, host: host.name, members: [{ id: "me", name: host.name, initials: host.initials, color: null, joinedAt: 0 }], createdAt: Date.now() };
+  rooms.set(code, room);
+  return publicRoom(room);
+}
+
+export function getRoom({ code }) {
+  const room = rooms.get(String(code ?? "").toUpperCase());
+  if (!room) throw new ApiError("We couldn't find that room. Check the code and try again.", { code: "not_found", status: 404 });
+  return publicRoom(room);
+}
+
+export function joinRoom({ code }, me) {
+  const room = rooms.get(String(code ?? "").trim().toUpperCase());
+  if (!room) throw new ApiError("We couldn't find that room. Check the code and try again.", { code: "not_found", status: 404 });
+  if (!room.members.some((m) => m.id === "me")) room.members.push({ id: "me", name: me.name, initials: me.initials, color: null, joinedAt: 0 });
+  return publicRoom(room);
+}
+
+export function inviteFriend({ code, friendId }) {
+  const room = rooms.get(code);
+  const friend = friendList.find((f) => f.id === friendId);
+  if (!room || !friend) throw new ApiError("Room or friend not found.", { code: "not_found", status: 404 });
+  if (!room.members.some((m) => m.id === friend.id)) {
+    room.members.push({ id: friend.id, name: friend.name, initials: friend.initials, color: pastelFor[friendList.indexOf(friend) % pastelFor.length], joinedAt: Date.now() + 1500 + Math.random() * 2500 });
+  }
+  return { invited: true };
+}
+
+export function leaveRoom({ code }) {
+  const room = rooms.get(code);
+  if (room && room.host !== "Noah Kim") rooms.delete(code);
+  else if (room) room.members = room.members.filter((m) => m.id !== "me");
+  return { left: true };
+}
