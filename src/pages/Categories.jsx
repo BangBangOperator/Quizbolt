@@ -1,27 +1,39 @@
 import { useState } from "react";
-import { Icon } from "./Icon";
-import CategoryModal from "./CategoryModal";
-import DailyGoal from "./DailyGoal";
-import { bank } from "./questions";
-import { categories } from "./categoryData";
+import { useNavigate } from "react-router-dom";
+import { Icon } from "@/components/Icon";
+import CategoryModal from "@/components/CategoryModal";
+import DailyGoal from "@/components/DailyGoal";
+import ErrorState from "@/components/ErrorState";
+import { CategoryGridSkeleton } from "@/components/Skeleton";
+import { useApp } from "@/context/AppContext";
+import { useCatalog } from "@/context/CatalogContext";
+import { useCameFrom, useCategorySearch } from "@/hooks/useNavigation";
+import { quizPath } from "@/utils/categories";
 
-export default function Categories({ query = "", onClearQuery, category, setCategory, onStart, onBack, done, goal, questionTime = 20 }) {
+export default function Categories() {
+  const { quizzesDone: done, dailyGoal: goal, prefs } = useApp();
+  const questionTime = prefs.questionTime;
+  const { categories, loading, error, reload } = useCatalog();
+  const { query, setQuery } = useCategorySearch();
+  const onClearQuery = () => setQuery("");
+  const navigate = useNavigate();
+  const cameFrom = useCameFrom();
+  const onBack = () => navigate(cameFrom);
+  const onStart = (name) => navigate(quizPath({ kind: "category", category: name }), { state: { origin: { from: cameFrom } } });
   const term = query.trim().toLowerCase();
   const shown = term ? categories.filter((c) => c.name.toLowerCase().includes(term)) : categories;
   // the modal is local to this page, so a category picked elsewhere never auto-opens it here
   const [openName, setOpenName] = useState(null);
   // only shows for a category that was clicked and is still visible in the results
   const selected = shown.find((c) => c.name === openName) ?? null;
-  const count = selected ? bank[selected.name].length : 0;
+  const count = selected ? selected.count : 0;
 
   function openModal(name) {
-    setCategory(name);
     setOpenName(name);
   }
 
   function closeModal() {
     setOpenName(null);
-    setCategory(null);
   }
 
   return (
@@ -43,13 +55,16 @@ export default function Categories({ query = "", onClearQuery, category, setCate
         <div className="section-heading compact">
           <div>
             <p className="eyebrow">
-              {term ? `${shown.length} OF ${categories.length} TOPICS` : `${categories.length} TOPICS`}
+              {loading ? "LOADING TOPICS" : term ? `${shown.length} OF ${categories.length} TOPICS` : `${categories.length} TOPICS`}
             </p>
             <h2>Choose a category</h2>
           </div>
         </div>
 
-        {shown.length === 0 && (
+        {loading && <CategoryGridSkeleton count={8} className="all-grid" />}
+        {error && <ErrorState title="Couldn't load categories" error={error} onRetry={reload} />}
+
+        {!loading && !error && shown.length === 0 && (
           <div className="no-results" role="status">
             <strong>No topics match “{query.trim()}”</strong>
             <span>Try a different word, or browse everything.</span>
@@ -69,7 +84,7 @@ export default function Categories({ query = "", onClearQuery, category, setCate
             >
               <span>{item.emoji}</span>
               <strong>{item.name}</strong>
-              <small>{bank[item.name].length} questions</small>
+              <small>{item.count} questions</small>
             </button>
           ))}
         </div>

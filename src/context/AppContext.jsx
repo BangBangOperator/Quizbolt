@@ -1,0 +1,140 @@
+import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
+import { usePersistentState } from "@/hooks/usePersistentState";
+import { initialsOf, todayKey } from "@/utils/format";
+import { PLAYER_LEVEL, PLAYER_STREAK, START_POINTS, START_QUIZZES } from "@/api/mock/leaderboard";
+
+// Everything about "who is playing": profile, preferences, theme and progress.
+// Components read it with useApp() instead of receiving a dozen props.
+// Persistence lives here, so when the backend arrives only this file talks to it.
+
+const AppContext = createContext(null);
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used inside <AppProvider>");
+  return ctx;
+}
+
+export const DEFAULT_PREFS = {
+  questionTime: 20,
+  reduceMotion: false,
+  notifRank: true,
+  notifStreak: true,
+  notifInvites: true,
+};
+export const DEFAULT_NAME = "Jamie Doe";
+export const DAILY_GOAL = 5;
+
+// keep only known settings, so keys from older versions don't linger in storage
+function readPrefs(raw) {
+  const saved = JSON.parse(raw);
+  const merged = { ...DEFAULT_PREFS };
+  for (const key of Object.keys(DEFAULT_PREFS)) {
+    if (saved && key in saved) merged[key] = saved[key];
+  }
+  if (![15, 20, 30].includes(merged.questionTime)) merged.questionTime = DEFAULT_PREFS.questionTime;
+  return merged;
+}
+
+const freshProgress = () => ({ points: START_POINTS, quizzesDone: START_QUIZZES, day: todayKey() });
+
+// points keep growing, but "quizzes done" is a DAILY goal: it starts again on a new day
+function readProgress(raw) {
+  const saved = JSON.parse(raw);
+  if (!saved || !Number.isFinite(saved.points) || !Number.isFinite(saved.quizzesDone)) return undefined;
+  return { points: saved.points, quizzesDone: saved.day === todayKey() ? saved.quizzesDone : 0, day: todayKey() };
+}
+
+const systemPrefersDark = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+
+export function AppProvider({ children }) {
+  // existing storage keys and formats are kept, so nobody loses their saved settings
+  const [dark, setDark] = usePersistentState("quiz-theme", systemPrefersDark, {
+    read: (raw) => (raw === "dark" ? true : raw === "light" ? false : undefined),
+    write: (v) => (v ? "dark" : "light"),
+  });
+  const [sidebarOpen, setSidebarOpen] = usePersistentState("quiz-sidebar", true, {
+    read: (raw) => raw !== "closed",
+    write: (v) => (v ? "open" : "closed"),
+  });
+  const [name, setName] = usePersistentState("quiz-name", DEFAULT_NAME, {
+    read: (raw) => raw || undefined,
+    write: (v) => v,
+  });
+  const [prefs, setPrefs] = usePersistentState("quiz-prefs", DEFAULT_PREFS, { read: readPrefs });
+  const [progress, setProgress] = usePersistentState("quiz-progress", freshProgress, { read: readProgress });
+
+  const setPref = useCallback((key, value) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs]);
+
+  const completeQuiz = useCallback(
+    ({ points }) =>
+      setProgress((p) => ({
+        points: p.points + points,
+        quizzesDone: (p.day === todayKey() ? p.quizzesDone : 0) + 1,
+        day: todayKey(),
+      })),
+    [setProgress],
+  );
+
+  const resetPrefs = useCallback(() => {
+    setPrefs(DEFAULT_PREFS);
+    setDark(false);
+    setSidebarOpen(true);
+  }, [setPrefs, setDark, setSidebarOpen]);
+
+  const resetProgress = useCallback(() => setProgress(freshProgress()), [setProgress]);
+
+  // follow the OS theme until the person picks one themselves
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      try {
+        if (localStorage.getItem("quiz-theme-chosen")) return;
+      } catch {
+        return;
+      }
+      setDark(mq.matches);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [setDark]);
+
+  const chooseDark = useCallback(
+    (value) => {
+      try {
+        localStorage.setItem("quiz-theme-chosen", "1");
+      } catch {
+        /* ignore */
+      }
+      setDark(typeof value === "function" ? value : Boolean(value));
+    },
+    [setDark],
+  );
+
+  const value = useMemo(
+    () => ({
+      name,
+      setName,
+      initials: initialsOf(name),
+      firstName: name.trim().split(/\s+/)[0],
+      level: PLAYER_LEVEL, // placeholders until the profile comes from the backend
+      streak: PLAYER_STREAK,
+      dark,
+      setDark: chooseDark,
+      sidebarOpen,
+      setSidebarOpen,
+      prefs,
+      setPref,
+      resetPrefs,
+      points: progress.points,
+      quizzesDone: progress.quizzesDone,
+      dailyGoal: DAILY_GOAL,
+      completeQuiz,
+      resetProgress,
+    }),
+    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, completeQuiz, resetProgress],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}

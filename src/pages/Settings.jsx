@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "./Icon";
-import { PLAYER_LEVEL, PLAYER_STREAK } from "./leaderboardData";
+import { Icon } from "@/components/Icon";
+import { useApp } from "@/context/AppContext";
+import { useToast } from "@/context/ToastContext";
 
 export const TIME_OPTIONS = [
   { id: 15, label: "15s" },
@@ -70,6 +71,8 @@ function Segmented({ label, options, value, onChange }) {
 }
 
 function ProfileCard({ name, initials, onSaveName }) {
+  const { level, streak } = useApp();
+  const toast = useToast();
   const [draft, setDraft] = useState(name);
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
@@ -84,6 +87,7 @@ function ProfileCard({ name, initials, onSaveName }) {
     e.preventDefault();
     if (invalid || unchanged) return;
     onSaveName(clean);
+    toast.success("Display name updated");
     setDraft(clean);
     setSaved(true);
     clearTimeout(timer.current);
@@ -97,7 +101,7 @@ function ProfileCard({ name, initials, onSaveName }) {
         <span className="profile-hero-copy">
           <strong>{name}</strong>
           <small>
-            Level {PLAYER_LEVEL} · 🔥 {PLAYER_STREAK} day streak
+            Level {level} · 🔥 {streak} day streak
           </small>
         </span>
       </div>
@@ -138,31 +142,17 @@ function ProfileCard({ name, initials, onSaveName }) {
   );
 }
 
-export default function Settings({
-  name,
-  initials,
-  onSaveName,
-  dark,
-  setDark,
-  sidebarOpen,
-  setSidebarOpen,
-  prefs,
-  setPref,
-  onResetPrefs,
-  onResetProgress,
-}) {
+export default function Settings() {
+  const { name, setName: onSaveName, initials, dark, setDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs: onResetPrefs, resetProgress: onResetProgress } = useApp();
+  const toast = useToast();
   const [confirming, setConfirming] = useState(false);
-  const [done, setDone] = useState("");
   const confirmRef = useRef(null);
 
   useEffect(() => {
     if (confirming) confirmRef.current?.focus();
   }, [confirming]);
 
-  function flash(message) {
-    setDone(message);
-    setTimeout(() => setDone(""), 2400);
-  }
+  const flash = (message) => toast.success(message);
 
   return (
     <div className="content lb-page">
@@ -278,13 +268,6 @@ export default function Settings({
                 </div>
               </div>
             )}
-            <p className="set-status" role="status" aria-live="polite">
-              {done && (
-                <>
-                  <Icon name="check" size={15} /> {done}
-                </>
-              )}
-            </p>
           </Card>
         </div>
       </div>

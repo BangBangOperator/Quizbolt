@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Icon } from "./Icon";
-import CategoryModal from "./CategoryModal";
-import Modal from "./Modal";
-import DailyGoal from "./DailyGoal";
-import { bank, createSession, QUICK_PLAY_COUNT } from "./questions";
-import { FEATURED_COUNT, categoryFromSlug, quizPath } from "./categoryData";
+import { Icon } from "@/components/Icon";
+import CategoryModal from "@/components/CategoryModal";
+import Modal from "@/components/Modal";
+import DailyGoal from "@/components/DailyGoal";
+import ErrorState from "@/components/ErrorState";
+import { CategoryGridSkeleton, Skeleton } from "@/components/Skeleton";
+import { useApp } from "@/context/AppContext";
+import { useCatalog } from "@/context/CatalogContext";
+import { useToast } from "@/context/ToastContext";
+import { useOpenCategories } from "@/hooks/useNavigation";
+import { QUICK_PLAY_COUNT, completeSession, startSession, submitAnswer } from "@/api";
+import { FEATURED_COUNT, categoryFromSlug, quizPath } from "@/utils/categories";
 
 const LETTERS = ["A", "B", "C", "D"];
 
@@ -20,30 +26,83 @@ const makeRules = (time) => [
 //   /quiz           -> the lobby
 //   /quiz/quick     -> a Quick Play round
 //   /quiz/science   -> a Science quiz   (any category slug)
-export default function QuizPage(props) {
+export default function QuizPage() {
   const { slug } = useParams();
+  const { categories, loaded, loading, error, reload } = useCatalog();
+
   let autoStart = null;
   if (slug === "quick") autoStart = { kind: "quick" };
   else if (slug) {
-    const match = categoryFromSlug(slug);
+    // the slug can only be checked once the category list is here
+    if (!loaded) {
+      if (loading) return <QuizLoading />;
+      return (
+        <div className="content quiz-view">
+          <ErrorState title="Couldn't load this quiz" error={error} onRetry={reload} />
+        </div>
+      );
+    }
+    const match = categoryFromSlug(categories, slug);
     if (!match) return <Navigate to="/quiz" replace />; // unknown quiz -> back to the lobby
     autoStart = { kind: "category", category: match.name };
   }
   // keyed by the URL: every new quiz URL starts from a clean slate
-  return <QuizFlow key={slug ?? "lobby"} autoStart={autoStart} {...props} />;
+  return <QuizFlow key={slug ?? "lobby"} autoStart={autoStart} />;
 }
 
-function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done, goal, questionTime = 20, firstName = "there", onComplete }) {
+function QuizLoading({ label = "Loading your questions…" }) {
+  return (
+    <div className="content quiz-view" aria-busy="true">
+      <div className="play">
+        <p className="eyebrow" role="status">{label}</p>
+        <div className="question-card" aria-hidden="true">
+          <Skeleton width={90} height={26} radius={999} />
+          <Skeleton width="85%" height={28} className="skeleton-gap" />
+          <Skeleton width="100%" height={56} radius={16} className="skeleton-gap" />
+          <Skeleton width="100%" height={56} radius={16} className="skeleton-gap" />
+          <Skeleton width="100%" height={56} radius={16} className="skeleton-gap" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function QuizFlow({ autoStart }) {
+  const { categories } = useCatalog();
+  const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz } = useApp();
+  const questionTime = prefs.questionTime;
+  const onSeeAll = useOpenCategories();
   const navigate = useNavigate();
   const location = useLocation();
   // set when the quiz was opened from All categories: Quit / Back return there
   const origin = location.state?.origin ?? null;
 
-  const [phase, setPhase] = useState(() =>
-    autoStart
-      ? { view: "play", config: autoStart, session: createSession(autoStart) }
-      : { view: "lobby" },
-  );
+  const [phase, setPhase] = useState(autoStart ? { view: "loading", config: autoStart } : { view: "lobby" });
+  const [loadError, setLoadError] = useState(null);
+  const requestId = useRef(0);
+  const pointsApplied = useRef(false);
+
+  // asks the server for a fresh set of questions; only the latest request is allowed to win
+  const load = useCallback(async (config) => {
+    const id = ++requestId.current;
+    setLoadError(null);
+    setPhase({ view: "loading", config });
+    pointsApplied.current = false;
+    try {
+      const session = await startSession(config);
+      if (id === requestId.current) setPhase({ view: "play", config, session });
+    } catch (err) {
+      if (id === requestId.current) setLoadError(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (autoStart) load(autoStart);
+    return () => {
+      requestId.current++; // leaving the page cancels a request still in flight
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -54,11 +113,6 @@ function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done
     navigate(quizPath(config));
   }
 
-  // playing the same quiz again keeps the URL, only the questions are reshuffled
-  function replay(config) {
-    setPhase({ view: "play", config, session: createSession(config) });
-  }
-
   // leaving a finished or abandoned quiz replaces its URL, so the browser's Back button
   // never lands on a quiz that is already over
   function leave() {
@@ -66,12 +120,29 @@ function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done
     else navigate("/quiz", { replace: true });
   }
 
-  function finish(log) {
-    const correct = log.filter((entry) => entry.correct).length;
-    const points = log.reduce((sum, entry) => sum + entry.earned, 0);
-    const avgTime = Math.round(log.reduce((sum, entry) => sum + entry.spent, 0) / log.length);
-    onComplete({ points });
-    setPhase((p) => ({ ...p, view: "results", log, correct, points, avgTime }));
+  // The server grades the round. Throws on failure so <Play> can offer a retry.
+  async function finish() {
+    const res = await completeSession(phase.session.id);
+    if (!pointsApplied.current) {
+      pointsApplied.current = true; // a retry after a lost response must not pay out twice
+      completeQuiz({ points: res.points });
+    }
+    setPhase((p) => ({ ...p, view: "results", ...res }));
+  }
+
+  if (phase.view === "loading") {
+    if (loadError) {
+      return (
+        <div className="content quiz-view">
+          <ErrorState title="Couldn't load the questions" error={loadError} onRetry={() => load(phase.config)}>
+            <button className="secondary-btn" onClick={leave}>
+              Back
+            </button>
+          </ErrorState>
+        </div>
+      );
+    }
+    return <QuizLoading />;
   }
 
   if (phase.view === "play") {
@@ -94,43 +165,30 @@ function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done
         done={done}
         goal={goal}
         firstName={firstName}
-        onReplay={() => replay(phase.config)}
+        onReplay={() => load(phase.config)}
         onExit={leave}
         exitLabel={origin ? "Back to categories" : "Back to quizzes"}
       />
     );
   }
 
-  return (
-    <Lobby
-      questionTime={questionTime}
-      categories={categories}
-      category={category}
-      setCategory={setCategory}
-      done={done}
-      goal={goal}
-      onStart={start}
-      onSeeAll={onSeeAll}
-    />
-  );
+  return <Lobby questionTime={questionTime} categories={categories} done={done} goal={goal} onStart={start} onSeeAll={onSeeAll} />;
 }
 
 /* ---------------------------------------------------------------- Lobby */
 
-function Lobby({ categories, category, setCategory, done, goal, questionTime, onStart, onSeeAll }) {
+function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
   // the modal is local to the lobby, so a category picked on another page never auto-opens it here
   const [openName, setOpenName] = useState(null);
   const selected = categories.find((c) => c.name === openName) ?? null; // null = modal closed
-  const count = selected ? bank[selected.name].length : 0;
+  const count = selected ? selected.count : 0;
 
   function openModal(name) {
-    setCategory(name);
     setOpenName(name);
   }
 
   function closeModal() {
     setOpenName(null);
-    setCategory(null);
   }
 
   return (
@@ -179,6 +237,7 @@ function Lobby({ categories, category, setCategory, done, goal, questionTime, on
               See all <Icon name="arrow" size={16} />
             </button>
           </div>
+          {categories.length === 0 && <CategoryGridSkeleton count={FEATURED_COUNT} />}
           <div className="category-grid">
             {categories.slice(0, FEATURED_COUNT).map((item) => (
               <button
@@ -189,7 +248,7 @@ function Lobby({ categories, category, setCategory, done, goal, questionTime, on
               >
                 <span>{item.emoji}</span>
                 <strong>{item.name}</strong>
-                <small>{bank[item.name].length} questions</small>
+                <small>{item.count} questions</small>
               </button>
             ))}
           </div>
@@ -236,86 +295,117 @@ function Lobby({ categories, category, setCategory, done, goal, questionTime, on
 
 /* ----------------------------------------------------------------- Play */
 
+const secondsLeft = (deadline) => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+
 function Play({ session, categories, questionTime, onFinish, onQuit }) {
   const { questions } = session;
+  const toast = useToast();
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState(null); // null = still open, -1 = ran out of time
+  const [grade, setGrade] = useState(null); // the server's verdict: { correct, correctIndex, earned }
+  const [submitError, setSubmitError] = useState(null); // { pick, left } when grading failed and can be retried
   const [timeLeft, setTimeLeft] = useState(questionTime);
-  const [log, setLog] = useState([]);
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const [finishing, setFinishing] = useState(false);
   const [quitting, setQuitting] = useState(false); // quit confirmation open (also pauses the clock)
   const stageRef = useRef(null);
   const nextRef = useRef(null);
   // Synchronous guards. React state only updates on the next render, so two events that
   // land before it (a click + a key press, the timer + a click) could both pass a
-  // `picked !== null` check and record the same question twice. Refs update instantly.
+  // `picked !== null` check and submit the same question twice. Refs update instantly.
   const answeredRef = useRef(false); // has the current question been answered?
-  const finishedRef = useRef(false); // has the round already been handed to onFinish?
-  const logRef = useRef([]); // one entry per answered question, always in sync
+  const finishingRef = useRef(false); // is the round already being handed to the server?
+  // The clock is a deadline (a timestamp), not a chain of 1-second timeouts: it can't drift,
+  // keeps true time in a background tab, and is what a server can verify.
+  const deadlineRef = useRef(Date.now() + questionTime * 1000);
+  const pausedAtRef = useRef(null);
 
   const q = questions[index];
-  const meta = categories.find((c) => c.name === q.category);
+  const meta = categories.find((c) => c.name === q.category) ?? { color: "blue", emoji: "❓" };
   const answered = picked !== null;
+  const graded = grade !== null;
   const isLast = index === questions.length - 1;
-  const last = log[log.length - 1];
+
+  async function sendAnswer(pick, left) {
+    setSubmitError(null);
+    try {
+      const result = await submitAnswer({ sessionId: session.id, questionId: q.id, picked: pick, timeLeft: left, questionTime });
+      setGrade(result);
+      setAnsweredCount((n) => n + 1);
+    } catch (err) {
+      setSubmitError({ pick, left });
+      toast.error(err.code === "session_expired" ? err.message : "Couldn't submit your answer. Check your connection and try again.");
+    }
+  }
 
   function choose(i) {
     if (answeredRef.current) return;
     answeredRef.current = true;
-    const correct = i === q.answer;
-    logRef.current = [
-      ...logRef.current,
-      {
-        picked: i,
-        correct,
-        earned: correct ? 100 + Math.round((timeLeft / questionTime) * 100) : 0,
-        spent: questionTime - timeLeft,
-      },
-    ];
-    setLog(logRef.current);
     setPicked(i);
+    sendAnswer(i, secondsLeft(deadlineRef.current));
   }
 
-  function next() {
-    if (!answeredRef.current) return;
+  async function next() {
+    if (!graded || finishingRef.current) return;
     if (isLast) {
-      if (finishedRef.current) return;
-      finishedRef.current = true;
-      onFinish(logRef.current.slice(0, questions.length));
+      finishingRef.current = true;
+      setFinishing(true);
+      try {
+        await onFinish();
+      } catch {
+        finishingRef.current = false;
+        setFinishing(false);
+        toast.error("Couldn't load your results. Please try again.");
+      }
       return;
     }
     answeredRef.current = false;
+    deadlineRef.current = Date.now() + questionTime * 1000;
     setIndex(index + 1);
     setPicked(null);
+    setGrade(null);
+    setSubmitError(null);
     setTimeLeft(questionTime);
   }
 
   // quitting a round that already has answers asks first; an untouched round just closes
   function requestQuit() {
-    if (log.length > 0) setQuitting(true);
+    if (index > 0 || answered) setQuitting(true);
     else onQuit();
   }
 
   // closing or reloading the tab mid-round would lose the answers, so the browser asks first
   useEffect(() => {
-    if (log.length === 0) return;
+    if (answeredCount === 0) return;
     const warn = (e) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [log.length]);
+  }, [answeredCount]);
 
-  // countdown: one tick per second while the question is open (and no dialog is covering it)
+  // the quit dialog pauses the clock: push the deadline back by however long it stayed open
   useEffect(() => {
-    if (picked !== null || quitting) return;
-    if (timeLeft <= 0) {
-      choose(-1);
-      return;
+    if (quitting) pausedAtRef.current = Date.now();
+    else if (pausedAtRef.current) {
+      deadlineRef.current += Date.now() - pausedAtRef.current;
+      pausedAtRef.current = null;
     }
-    const id = setTimeout(() => setTimeLeft((t) => t - 1), 1000);
-    return () => clearTimeout(id);
-  }, [picked, timeLeft, quitting]);
+  }, [quitting]);
+
+  // countdown: re-read the deadline a few times a second while the question is open
+  useEffect(() => {
+    if (answered || quitting) return;
+    const tick = () => {
+      const left = secondsLeft(deadlineRef.current);
+      setTimeLeft(left);
+      if (left <= 0) choose(-1);
+    };
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [answered, quitting, index]);
 
   // keyboard: 1-4 or A-D pick an answer
   useEffect(() => {
@@ -331,18 +421,18 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // focus: the question when it appears, the Next button once answered
+  // focus: the question when it appears, the Next button once graded
   useEffect(() => {
     stageRef.current?.focus({ preventScroll: true });
   }, [index]);
   useEffect(() => {
-    if (!answered) return;
+    if (!graded) return;
     nextRef.current?.focus({ preventScroll: true });
     // on phones the button can sit under the bottom nav: bring it into view
     nextRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [answered]);
+  }, [graded]);
 
-  const progress = ((index + (answered ? 1 : 0)) / questions.length) * 100;
+  const progress = ((index + (graded ? 1 : 0)) / questions.length) * 100;
 
   return (
     <div className="content quiz-view">
@@ -371,7 +461,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           aria-label="Quiz progress"
           aria-valuemin={0}
           aria-valuemax={questions.length}
-          aria-valuenow={index + (answered ? 1 : 0)}
+          aria-valuenow={index + (graded ? 1 : 0)}
         >
           <i style={{ width: `${progress}%` }} />
         </div>
@@ -387,7 +477,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           <div className="options" role="group" aria-label="Answers">
             {q.options.map((option, i) => {
               let state = "";
-              if (answered) state = i === q.answer ? "correct" : i === picked ? "wrong" : "dim";
+              if (graded) state = i === grade.correctIndex ? "correct" : i === picked ? "wrong" : "dim";
               return (
                 <button
                   key={i}
@@ -406,25 +496,35 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           </div>
 
           <div className="feedback" aria-live="polite">
-            {answered && (
+            {answered && !graded && !submitError && <p className="feedback-text checking">Checking your answer…</p>}
+            {submitError && (
               <>
-                <p className={`feedback-text ${last?.correct ? "good" : "bad"}`}>
-                  {last?.correct ? (
+                <p className="feedback-text bad">
+                  <Icon name="close" size={18} /> We couldn't save that answer.
+                </p>
+                <button className="primary-btn" onClick={() => sendAnswer(submitError.pick, submitError.left)}>
+                  Try again <Icon name="refresh" size={18} />
+                </button>
+              </>
+            )}
+            {graded && (
+              <>
+                <p className={`feedback-text ${grade.correct ? "good" : "bad"}`}>
+                  {grade.correct ? (
                     <>
-                      <Icon name="check" size={18} /> Correct! +{last.earned} pts
+                      <Icon name="check" size={18} /> Correct! +{grade.earned} pts
                     </>
                   ) : (
                     <>
                       <Icon name="close" size={18} />
                       <span>
-                        {picked === -1 ? "Time's up." : "Not quite."} The answer is{" "}
-                        <strong>{q.options[q.answer]}</strong>.
+                        {picked === -1 ? "Time's up." : "Not quite."} The answer is <strong>{q.options[grade.correctIndex]}</strong>.
                       </span>
                     </>
                   )}
                 </p>
-                <button ref={nextRef} className="primary-btn" onClick={next}>
-                  {isLast ? "See results" : "Next question"} <Icon name="arrow" size={18} />
+                <button ref={nextRef} className="primary-btn" onClick={next} disabled={finishing}>
+                  {finishing ? "Loading results…" : isLast ? "See results" : "Next question"} <Icon name="arrow" size={18} />
                 </button>
               </>
             )}
@@ -453,8 +553,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
 /* -------------------------------------------------------------- Results */
 
 function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel }) {
-  const { session, log, correct, points, avgTime } = result;
-  const total = session.questions.length;
+  const { title, review, correct, points, avgTime, total } = result;
   const pct = Math.round((correct / total) * 100);
   const headline =
     pct >= 90
@@ -478,7 +577,7 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
           </div>
           <h1>{headline}</h1>
           <p className="subtitle">
-            You earned <strong>{points.toLocaleString("en-US")} points</strong> in {session.title}.
+            You earned <strong>{points.toLocaleString("en-US")} points</strong> in {title}.
           </p>
 
           <div className="result-stats">
@@ -520,24 +619,21 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
             </div>
           </div>
           <div className="review-list">
-            {session.questions.map((item, i) => {
-              const entry = log[i];
-              return (
-                <div className="review-row" key={i}>
-                  <span className={`review-mark ${entry.correct ? "good" : "bad"}`}>
-                    <Icon name={entry.correct ? "check" : "close"} size={16} />
-                  </span>
-                  <span className="review-copy">
-                    <strong>{item.q}</strong>
-                    <small>
-                      {entry.correct
-                        ? item.options[item.answer]
-                        : `${entry.picked === -1 ? "No answer" : `You said ${item.options[entry.picked]}`} · Correct: ${item.options[item.answer]}`}
-                    </small>
-                  </span>
-                </div>
-              );
-            })}
+            {review.map((entry) => (
+              <div className="review-row" key={entry.id}>
+                <span className={`review-mark ${entry.correct ? "good" : "bad"}`}>
+                  <Icon name={entry.correct ? "check" : "close"} size={16} />
+                </span>
+                <span className="review-copy">
+                  <strong>{entry.q}</strong>
+                  <small>
+                    {entry.correct
+                      ? entry.options[entry.correctIndex]
+                      : `${entry.picked === -1 ? "No answer" : `You said ${entry.options[entry.picked]}`} · Correct: ${entry.options[entry.correctIndex]}`}
+                  </small>
+                </span>
+              </div>
+            ))}
           </div>
         </section>
       </div>

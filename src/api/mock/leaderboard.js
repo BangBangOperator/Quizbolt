@@ -96,7 +96,6 @@ export function buildBoard(periodId, points, scope = "everyone", quizzesDone = S
   const next = mine.rank > 1 ? rows[mine.rank - 2] : null;
   const behind = mine.rank < rows.length ? rows[mine.rank] : null;
 
-  return { rows, me: mine, next, behind, period };
+  return { rows, me: mine, next, behind, period: { id: period.id, label: period.label, reset: period.reset }, scope };
 }
 
-export const fmt = (n) => n.toLocaleString("en-US");

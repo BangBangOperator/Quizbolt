@@ -1,6 +1,14 @@
-import { useMemo, useState } from "react";
-import { Icon } from "./Icon";
-import { PERIODS, SCOPES, buildBoard, fmt } from "./leaderboardData";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Icon } from "@/components/Icon";
+import EmptyState from "@/components/EmptyState";
+import ErrorState from "@/components/ErrorState";
+import { RowsSkeleton, Skeleton } from "@/components/Skeleton";
+import { useApp } from "@/context/AppContext";
+import { getLeaderboard } from "@/api";
+import { useAsync } from "@/hooks/useAsync";
+import { PERIODS, SCOPES } from "@/utils/leaderboard";
+import { fmt } from "@/utils/format";
 
 function PlayerAvatar({ player, className = "" }) {
   return (
@@ -56,22 +64,27 @@ function PodiumCard({ player }) {
   );
 }
 
-export default function Leaderboard({ points, quizzesDone, initials, onPlay }) {
+export default function Leaderboard() {
+  const { points, quizzesDone, initials } = useApp();
+  const navigate = useNavigate();
+  const onPlay = () => navigate("/quiz");
   const [period, setPeriod] = useState("week");
   const [scope, setScope] = useState("everyone");
 
-  const board = useMemo(
-    () => buildBoard(period, points, scope, quizzesDone, initials),
+  const { data, error, loading, reload } = useAsync(
+    () => getLeaderboard({ period, scope, points, quizzesDone, initials }),
     [period, scope, points, quizzesDone, initials],
   );
-  const { rows, me, next, behind } = board;
+  // `data` is the previous board while a new one loads; only show it if it matches the chosen filters
+  const board = data && data.period.id === period && data.scope === scope ? data : null;
+  const firstName = (p) => p.name.split(" ")[0];
+  const rows = board?.rows ?? [];
+  const { me, next, behind } = board ?? {};
   const podium = rows.slice(0, 3);
   const rest = rows.slice(3);
-
   const gap = next ? next.score - me.score + 1 : 0;
   const lead = !next && behind ? me.score - behind.score : 0;
   const progress = next ? Math.min((me.score / next.score) * 100, 100) : 100;
-  const firstName = (p) => p.name.split(" ")[0];
 
   return (
     <div className="content lb-page">
@@ -87,6 +100,14 @@ export default function Leaderboard({ points, quizzesDone, initials, onPlay }) {
       </section>
 
       <div className="lb-layout">
+        {!board ? (
+          <aside className="standing-card" aria-label="Your standing" aria-busy={loading}>
+            <p className="eyebrow">YOUR STANDING</p>
+            <Skeleton width="45%" height={48} radius={14} className="skeleton-gap" />
+            <Skeleton width="70%" height={14} className="skeleton-gap" />
+            <Skeleton width="100%" height={10} radius={999} className="skeleton-gap" />
+          </aside>
+        ) : (
         <aside className="standing-card" aria-label="Your standing">
           <div className="standing-top">
             <p className="eyebrow">YOUR STANDING</p>
@@ -136,15 +157,30 @@ export default function Leaderboard({ points, quizzesDone, initials, onPlay }) {
             <Icon name="bolt" size={18} filled /> Play a quiz
           </button>
         </aside>
+        )}
 
         <div className="lb-main">
           <div className="lb-toolbar">
             <Segmented label="Time period" options={PERIODS} value={period} onChange={setPeriod} />
             <Segmented label="Player group" options={SCOPES} value={scope} onChange={setScope} />
           </div>
-          <p className="lb-reset">
-            <Icon name="clock" size={15} /> {board.period.reset}
-          </p>
+          {board && (
+            <p className="lb-reset">
+              <Icon name="clock" size={15} /> {board.period.reset}
+            </p>
+          )}
+
+          {!board && loading && <RowsSkeleton rows={5} />}
+          {!board && !loading && error && <ErrorState title="Couldn't load the leaderboard" error={error} onRetry={reload} />}
+          {board && rows.length <= 1 && (
+            <EmptyState emoji="👥" title="No friends here yet" text="Invite a friend to start a friendly rivalry.">
+              <button className="secondary-btn" onClick={() => setScope("everyone")}>
+                See everyone
+              </button>
+            </EmptyState>
+          )}
+          {board && rows.length > 1 && (
+            <>
 
           <ol className="podium" key={`${period}-${scope}`}>
             {podium.map((player) => (
@@ -190,6 +226,8 @@ export default function Leaderboard({ points, quizzesDone, initials, onPlay }) {
                 ))}
               </ol>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

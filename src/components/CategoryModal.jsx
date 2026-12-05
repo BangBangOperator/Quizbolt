@@ -1,5 +1,5 @@
-import { Icon } from "./Icon";
-import Modal from "./Modal";
+import { Icon } from "@/components/Icon";
+import Modal from "@/components/Modal";
 
 // "Start quiz" dialog shown after a category is clicked.
 export default function CategoryModal({ category, count, questionTime = 20, onClose, onStart }) {

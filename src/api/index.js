@@ -1,0 +1,30 @@
+// The ONLY module the UI imports data from. Every function is async and returns plain JSON.
+// To connect the real backend, swap each function's body for a fetch() call, e.g.
+//   export const getCategories = () => http.get("/categories");
+// Components, loading/error states and toasts are already wired to these promises.
+import { request } from "./client";
+import * as server from "./mock/server";
+
+export { ApiError } from "./client";
+export { QUICK_PLAY_COUNT } from "./mock/server";
+
+/** [{ name, slug, emoji, color, count }] */
+export const getCategories = () => request(() => server.listCategories());
+
+/**
+ * Start a round. config: { kind: "quick" } | { kind: "category", category }
+ * -> { id, title, questions: [{ id, q, category, options }] }   (never includes answers)
+ */
+export const startSession = (config) => request(() => server.createSession(config));
+
+/** Grade one answer. picked = option index, or -1 when time ran out. -> { correct, correctIndex, earned } */
+export const submitAnswer = (payload) => request(() => server.gradeAnswer(payload), { latency: 120 });
+
+/** Close the round. -> { title, total, correct, points, avgTime, review: [...] }  (safe to call twice) */
+export const completeSession = (sessionId) => request(() => server.finishSession({ sessionId }));
+
+/** -> { rows, me, next, behind, period, scope } */
+export const getLeaderboard = (params) => request(() => server.leaderboard(params));
+
+/** -> [{ id, emoji, type, color, title, text, time, unread }] */
+export const getNotifications = () => request(() => server.listNotifications());
