@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "./Icon";
 import DailyGoal from "./DailyGoal";
+import CategoryModal from "./CategoryModal";
 import QuizPage from "./QuizPage";
 import Categories from "./Categories";
 import { categories, FEATURED_COUNT, quizPath } from "./categoryData";
@@ -9,7 +10,7 @@ import NotFound from "./NotFound";
 import { bank } from "./questions";
 import Leaderboard from "./Leaderboard";
 import Settings from "./Settings";
-import { START_POINTS, buildBoard, fmt } from "./leaderboardData";
+import { START_POINTS, START_QUIZZES, PLAYER_LEVEL, PLAYER_STREAK, buildBoard, fmt } from "./leaderboardData";
 
 function MenuBars() {
   return (
@@ -55,6 +56,7 @@ function titleFor(pathname) {
 
 const modes = [
   {
+    id: "quick",
     title: "Quick Play",
     text: "10 questions · 5 min",
     icon: "bolt",
@@ -62,20 +64,31 @@ const modes = [
     tag: "Popular",
   },
   {
+    id: "solo",
     title: "Solo Challenge",
-    text: "Pick a topic & level",
+    text: "Pick any topic",
     icon: "star",
     color: "pink",
     tag: "",
   },
   {
+    id: "friends",
     title: "Play with Friends",
     text: "Create or join a room",
     icon: "users",
     color: "blue",
-    tag: "",
+    tag: "Coming soon",
+    soon: true,
   },
 ];
+
+// "MONDAY, 28 OCTOBER" style label for the home screen, always today's date
+function todayLabel() {
+  const now = new Date();
+  const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
+  const month = now.toLocaleDateString("en-US", { month: "long" });
+  return `${weekday}, ${now.getDate()} ${month}`.toUpperCase();
+}
 
 const initialNotifications = [
   {
@@ -93,7 +106,7 @@ const initialNotifications = [
     emoji: "🔥",
     type: "notifStreak",
     color: "peach",
-    title: "7 day streak!",
+    title: `${PLAYER_STREAK} day streak!`,
     text: "Play one quiz today to keep it going.",
     time: "1 hour ago",
     unread: true,
@@ -153,7 +166,7 @@ export default function App() {
     () => localStorage.getItem("quiz-sidebar") !== "closed",
   );
   const [category, setCategory] = useState(null);
-  const [quizzesDone, setQuizzesDone] = useState(3);
+  const [quizzesDone, setQuizzesDone] = useState(START_QUIZZES);
   const [points, setPoints] = useState(START_POINTS);
   const [name, setName] = useState(() => localStorage.getItem("quiz-name") || DEFAULT_NAME);
   const [prefs, setPrefs] = useState(loadPrefs);
@@ -170,9 +183,22 @@ export default function App() {
   const newCount = visibleNotifications.filter((n) => n.unread).length;
   const weekly = buildBoard("week", points, "everyone", quizzesDone, initials);
   const leaders = weekly.rows.slice(0, 3);
-  // null until the person clicks a category, so no start bar is shown by default
-  const selectedCategory = categories.find((c) => c.name === category) ?? null;
+  // the start-quiz modal on Home; null = closed. It closes whenever the page changes.
+  const [homeModal, setHomeModal] = useState(null);
+  const selectedCategory = categories.find((c) => c.name === homeModal) ?? null;
   const selectedCount = selectedCategory ? bank[selectedCategory.name].length : 0;
+  // the search box is switched off while a quiz round is on screen, so typing can't abandon it
+  const inRound = /^\/quiz\/[^/]+/.test(pathname);
+
+  function openHomeModal(name) {
+    setCategory(name);
+    setHomeModal(name);
+  }
+
+  function closeHomeModal() {
+    setHomeModal(null);
+    setCategory(null);
+  }
 
   function startQuickPlay() {
     navigate(quizPath({ kind: "quick" }));
@@ -214,7 +240,7 @@ export default function App() {
 
   function resetProgress() {
     setPoints(START_POINTS);
-    setQuizzesDone(3);
+    setQuizzesDone(START_QUIZZES);
   }
 
   function openNotifications() {
@@ -237,6 +263,7 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    setHomeModal(null);
   }, [pathname]);
 
   useEffect(() => {
@@ -308,7 +335,7 @@ export default function App() {
         <div className="streak-card">
           <div className="streak-icon">🔥</div>
           <div>
-            <strong>7 day streak!</strong>
+            <strong>{PLAYER_STREAK} day streak!</strong>
             <p>Keep it going</p>
           </div>
         </div>
@@ -317,7 +344,7 @@ export default function App() {
             <span className="avatar avatar-j">{initials}</span>
             <span>
               <strong>{name}</strong>
-              <small>Level 12</small>
+              <small>Level {PLAYER_LEVEL}</small>
             </span>
             <span className="more">•••</span>
           </button>
@@ -345,12 +372,13 @@ export default function App() {
             >
               <MenuBars />
             </button>
-            <label className="search">
+            <label className={`search${inRound ? " is-disabled" : ""}`}>
               <Icon name="search" size={20} />
               <input
                 type="search"
                 aria-label="Search categories"
-                placeholder="Search categories..."
+                placeholder={inRound ? "Finish your quiz to search" : "Search categories..."}
+                disabled={inRound}
                 value={query}
                 onChange={(e) => onSearch(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && query && onSearch("")}
@@ -418,7 +446,7 @@ export default function App() {
         <div className="content">
           <section className="welcome">
             <div>
-              <p className="eyebrow">MONDAY, 28 OCTOBER</p>
+              <p className="eyebrow">{todayLabel()}</p>
               <h1>Ready to play, {firstName}?</h1>
               <p className="subtitle">Choose a game mode and put your knowledge to the test.</p>
             </div>
@@ -431,16 +459,14 @@ export default function App() {
                 <p className="eyebrow">LET'S PLAY</p>
                 <h2>Choose your mode</h2>
               </div>
-              <button className="text-button">
-                View all <Icon name="arrow" size={16} />
-              </button>
             </div>
             <div className="mode-grid">
-              {modes.map((mode, index) => (
+              {modes.map((mode) => (
                 <button
-                  key={mode.title}
-                  className={`mode-card ${mode.color}`}
-                  onClick={() => (index === 0 ? startQuickPlay() : index === 1 && openCategories())}
+                  key={mode.id}
+                  className={`mode-card ${mode.color}${mode.soon ? " is-soon" : ""}`}
+                  disabled={mode.soon}
+                  onClick={() => (mode.id === "quick" ? startQuickPlay() : mode.id === "solo" && openCategories())}
                 >
                   <span className="mode-icon">
                     <Icon name={mode.icon} size={25} filled={mode.icon === "star"} />
@@ -473,9 +499,9 @@ export default function App() {
                 {categories.slice(0, FEATURED_COUNT).map((item) => (
                   <button
                     key={item.name}
-                    onClick={() => setCategory(item.name)}
-                    aria-pressed={category === item.name}
-                    className={`category-card ${item.color} ${category === item.name ? "selected" : ""}`}
+                    onClick={() => openHomeModal(item.name)}
+                    aria-pressed={homeModal === item.name}
+                    className={`category-card ${item.color} ${homeModal === item.name ? "selected" : ""}`}
                   >
                     <span>{item.emoji}</span>
                     <strong>{item.name}</strong>
@@ -485,19 +511,13 @@ export default function App() {
               </div>
 
               {selectedCategory && (
-              <div className="start-card">
-                <div className="start-icon">{selectedCategory.emoji}</div>
-                <div className="start-info">
-                  <strong>{selectedCategory.name} quiz</strong>
-                  <span className="start-meta">
-                    {selectedCount} questions · about{" "}
-                    {Math.max(1, Math.round((selectedCount * prefs.questionTime) / 60))} min
-                  </span>
-                </div>
-                <button className="primary-btn" onClick={() => startCategoryQuiz(selectedCategory.name)}>
-                  Start quiz <Icon name="arrow" size={18} />
-                </button>
-              </div>
+                <CategoryModal
+                  category={selectedCategory}
+                  count={selectedCount}
+                  questionTime={prefs.questionTime}
+                  onClose={closeHomeModal}
+                  onStart={() => startCategoryQuiz(selectedCategory.name)}
+                />
               )}
             </section>
 
@@ -558,6 +578,7 @@ export default function App() {
                 done={quizzesDone}
                 goal={dailyGoal}
                 questionTime={prefs.questionTime}
+                firstName={firstName}
                 onComplete={completeQuiz}
               />
             }

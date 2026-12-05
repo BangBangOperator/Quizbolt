@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "./Icon";
 import CategoryModal from "./CategoryModal";
+import Modal from "./Modal";
 import DailyGoal from "./DailyGoal";
 import { bank, createSession, QUICK_PLAY_COUNT } from "./questions";
 import { FEATURED_COUNT, categoryFromSlug, quizPath } from "./categoryData";
@@ -32,7 +33,7 @@ export default function QuizPage(props) {
   return <QuizFlow key={slug ?? "lobby"} autoStart={autoStart} {...props} />;
 }
 
-function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done, goal, questionTime = 20, onComplete }) {
+function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done, goal, questionTime = 20, firstName = "there", onComplete }) {
   const navigate = useNavigate();
   const location = useLocation();
   // set when the quiz was opened from All categories: Quit / Back return there
@@ -92,6 +93,7 @@ function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done
         result={phase}
         done={done}
         goal={goal}
+        firstName={firstName}
         onReplay={() => replay(phase.config)}
         onExit={leave}
         exitLabel={origin ? "Back to categories" : "Back to quizzes"}
@@ -240,6 +242,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
   const [picked, setPicked] = useState(null); // null = still open, -1 = ran out of time
   const [timeLeft, setTimeLeft] = useState(questionTime);
   const [log, setLog] = useState([]);
+  const [quitting, setQuitting] = useState(false); // quit confirmation open (also pauses the clock)
   const stageRef = useRef(null);
   const nextRef = useRef(null);
   // Synchronous guards. React state only updates on the next render, so two events that
@@ -286,20 +289,38 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
     setTimeLeft(questionTime);
   }
 
-  // countdown: one tick per second while the question is open
+  // quitting a round that already has answers asks first; an untouched round just closes
+  function requestQuit() {
+    if (log.length > 0) setQuitting(true);
+    else onQuit();
+  }
+
+  // closing or reloading the tab mid-round would lose the answers, so the browser asks first
   useEffect(() => {
-    if (picked !== null) return;
+    if (log.length === 0) return;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [log.length]);
+
+  // countdown: one tick per second while the question is open (and no dialog is covering it)
+  useEffect(() => {
+    if (picked !== null || quitting) return;
     if (timeLeft <= 0) {
       choose(-1);
       return;
     }
     const id = setTimeout(() => setTimeLeft((t) => t - 1), 1000);
     return () => clearTimeout(id);
-  }, [picked, timeLeft]);
+  }, [picked, timeLeft, quitting]);
 
   // keyboard: 1-4 or A-D pick an answer
   useEffect(() => {
     const onKey = (e) => {
+      if (quitting) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
       const key = e.key.toLowerCase();
@@ -327,7 +348,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
     <div className="content quiz-view">
       <div className="play">
         <div className="play-top">
-          <button className="text-button muted" onClick={onQuit}>
+          <button className="text-button muted" onClick={requestQuit}>
             <Icon name="close" size={16} /> Quit
           </button>
           <p className="eyebrow">
@@ -410,18 +431,39 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           </div>
         </section>
       </div>
+
+      {quitting && (
+        <Modal onClose={() => setQuitting(false)} titleId="quit-title" role="alertdialog" className="confirm-modal">
+          <strong id="quit-title">Quit this quiz?</strong>
+          <span className="start-meta">Your answers so far won't be saved. The clock is paused while you decide.</span>
+          <div className="modal-actions">
+            <button className="primary-btn" onClick={() => setQuitting(false)} data-autofocus>
+              Keep playing
+            </button>
+            <button className="secondary-btn danger" onClick={onQuit}>
+              Quit quiz
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
 
 /* -------------------------------------------------------------- Results */
 
-function Results({ result, done, goal, onReplay, onExit, exitLabel }) {
+function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel }) {
   const { session, log, correct, points, avgTime } = result;
   const total = session.questions.length;
   const pct = Math.round((correct / total) * 100);
   const headline =
-    pct >= 90 ? "Outstanding, Jamie!" : pct >= 70 ? "Great round, Jamie!" : pct >= 40 ? "Nice effort, Jamie!" : "Keep practicing, Jamie!";
+    pct >= 90
+      ? `Outstanding, ${firstName}!`
+      : pct >= 70
+        ? `Great round, ${firstName}!`
+        : pct >= 40
+          ? `Nice effort, ${firstName}!`
+          : `Keep practicing, ${firstName}!`;
 
   return (
     <div className="content quiz-view">

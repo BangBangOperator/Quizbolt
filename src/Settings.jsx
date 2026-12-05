@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import { PLAYER_LEVEL, PLAYER_STREAK } from "./leaderboardData";
 
 export const TIME_OPTIONS = [
   { id: 15, label: "15s" },
@@ -95,7 +96,9 @@ function ProfileCard({ name, initials, onSaveName }) {
         <span className="avatar avatar-j profile-avatar">{initials}</span>
         <span className="profile-hero-copy">
           <strong>{name}</strong>
-          <small>Level 12 · 🔥 7 day streak</small>
+          <small>
+            Level {PLAYER_LEVEL} · 🔥 {PLAYER_STREAK} day streak
+          </small>
         </span>
       </div>
       <form className="field" onSubmit={submit} noValidate>
@@ -244,7 +247,7 @@ export default function Settings({
                 Restore
               </button>
             </Row>
-            <Row icon="trash" tint="rose" title="Reset progress" text="Clears your points and today's quizzes.">
+            <Row icon="trash" tint="rose" title="Reset progress" text="Sets your points and daily goal back to the start.">
               {!confirming && (
                 <button type="button" className="secondary-btn small danger" onClick={() => setConfirming(true)}>
                   Reset

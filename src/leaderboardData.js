@@ -2,6 +2,12 @@
 
 // Jamie's points when the app first loads — used to work out how many places they've moved.
 export const START_POINTS = 6480;
+// ...and how many quizzes count towards today's goal at that point.
+export const START_QUIZZES = 3;
+
+// Mock profile stats, shown in the sidebar, Settings, notifications and the leaderboard.
+export const PLAYER_LEVEL = 12;
+export const PLAYER_STREAK = 7;
 
 export const PERIODS = [
   { id: "week", label: "This week", reset: "Resets in 3 days", offset: 0, quizMul: 1 },
@@ -44,8 +50,8 @@ const me = {
   id: "me",
   name: "Jamie Doe",
   initials: "JD",
-  level: 12,
-  streak: 7,
+  level: PLAYER_LEVEL,
+  streak: PLAYER_STREAK,
   friend: true,
   isMe: true,
   moves: { week: 2, month: 1, all: 0 },
@@ -61,7 +67,7 @@ function sortRows(rows) {
  * Build the ranked board for a period/scope with the user's live points.
  * Returns { rows, me, next, gap } where `next` is the player directly above the user.
  */
-export function buildBoard(periodId, points, scope = "everyone", quizzesDone = 3, initials = me.initials) {
+export function buildBoard(periodId, points, scope = "everyone", quizzesDone = START_QUIZZES, initials = me.initials) {
   const period = PERIODS.find((p) => p.id === periodId) ?? PERIODS[0];
   const pool = players.filter((p) => scope === "everyone" || p.friend);
 
