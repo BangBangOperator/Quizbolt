@@ -1,10 +1,9 @@
 // A fake backend that lives in the browser. It owns everything a real server must own:
 // the correct answers, the scoring, and the grading of finished rounds.
 // The client only ever sees questions WITHOUT answers.
-import { bank } from "./questions";
+import { bank } from "./bank";
 import { buildBoard, PLAYER_STREAK, START_QUIZZES } from "./leaderboard";
 import { ApiError } from "../client";
-import { explanations } from "./explanations";
 
 const slugOf = (name) => name.toLowerCase().replace(/\s+/g, "-");
 
@@ -57,7 +56,7 @@ export const DIFFICULTIES = {
 export const STREAK_STEP = 20; // bonus per extra right answer in a row
 export const STREAK_CAP = 5; // the bonus stops growing after this many steps
 
-const keyed = (category, list) => list.map((item, i) => ({ ...item, category, key: `${slugOf(category)}-${i}`, why: explanations[category]?.[i] ?? "" }));
+const keyed = (category, list) => list.map((item, i) => ({ ...item, category, key: `${slugOf(category)}-${i}`, why: item.why ?? "" }));
 const allQuestions = () => Object.entries(bank).flatMap(([category, list]) => keyed(category, list));
 
 // config: { kind: "quick" } | { kind: "category", category } | { kind: "retry", ids: [...], title? }
@@ -77,7 +76,7 @@ export function createSession(config) {
     const wanted = new Set(config.ids ?? []);
     chosen = shuffle(allQuestions().filter((item) => wanted.has(item.key)));
     if (chosen.length === 0) throw new ApiError("Nothing to retry.", { code: "not_found", status: 404 });
-  } else chosen = shuffle(keyed(config.category, bank[config.category]));
+  } else chosen = shuffle(keyed(config.category, bank[config.category])).slice(0, QUICK_PLAY_COUNT); // a topic round is 10 random questions
 
   const questions = chosen.map((item) => {
     // the first option in the bank is the right one; shuffle so position never leaks
@@ -187,11 +186,12 @@ export function leaderboard({ period, scope, points, quizzesDone, initials }) {
 
 /* --------------------------------------------------------- notifications */
 
-export function listNotifications() {
+export function listNotifications({ rank, move, streak } = {}) {
+  const rankTitle = move > 0 ? `You moved up ${move} ${move === 1 ? "rank" : "ranks"}` : move < 0 ? `You slipped ${-move} ${move === -1 ? "rank" : "ranks"}` : "Your weekly rank";
   return [
-    { id: 1, emoji: "🏆", type: "notifRank", color: "yellow", title: "You moved up 2 ranks", text: "You're now #8 on this week's leaderboard.", time: "2 min ago", unread: true },
-    { id: 2, emoji: "🔥", type: "notifStreak", color: "peach", title: `${PLAYER_STREAK} day streak!`, text: "Play one quiz today to keep it going.", time: "1 hour ago", unread: true },
-    { id: 4, emoji: "👋", type: "notifInvites", color: "pink", title: "Noah Kim invited you", text: "Join his room and play together.", time: "Yesterday", unread: false },
+    { id: "rank", emoji: "🏆", type: "notifRank", color: "yellow", title: rankTitle, text: rank ? `You're #${rank} on this week's leaderboard.` : "See where you stand this week.", time: "This week", href: "/leaderboard" },
+    { id: "streak", emoji: "🔥", type: "notifStreak", color: "peach", title: streak > 0 ? `${streak} day streak!` : "Start a streak today", text: "Play one quiz today to keep it going.", time: "Today", href: "/quiz" },
+    { id: "invite", emoji: "👋", type: "notifInvites", color: "pink", title: "Noah Kim invited you", text: "Join his room and play together.", time: "Yesterday", href: "/friends/QUIZ1" },
   ];
 }
 
@@ -309,4 +309,22 @@ export function leaveRoom({ code }) {
   if (room && room.host !== "Noah Kim") rooms.delete(code);
   else if (room) room.members = room.members.filter((m) => m.id !== "me");
   return { left: true };
+}
+
+/* ---------------------------------------------------------------- search */
+// Finds questions by their text. Only the question and its topic are returned, never the answers.
+export function searchQuestions({ term }) {
+  const needle = String(term ?? "").trim().toLowerCase();
+  if (needle.length < 2) return [];
+  return Object.entries(bank)
+    .flatMap(([category, list]) => list.map((item, i) => ({ id: `${slugOf(category)}-${i}`, q: item.q, category })))
+    .filter((item) => item.q.toLowerCase().includes(needle))
+    .slice(0, 8);
+}
+
+export function deleteAccount({ email }) {
+  const accounts = readAccounts();
+  delete accounts[String(email ?? "").toLowerCase()];
+  writeAccounts(accounts);
+  return { deleted: true };
 }

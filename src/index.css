@@ -3153,3 +3153,54 @@ main {
   .set-grid { grid-template-columns: 1fr; }
   .room-code { align-self: stretch; }
 }
+
+/* ------------------------------------------------- step 5: polish + extras */
+.page-fade { animation: page-fade 0.22s ease both; }
+@keyframes page-fade { from { opacity: 0; } to { opacity: 1; } }
+.notif-item { padding: 0; }
+.notif-open { flex: 1; min-width: 0; display: flex; gap: 13px; align-items: flex-start; padding: 13px 40px 13px 14px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 14px; }
+.notif-open:focus-visible, .notif-x:focus-visible, .notif-markall:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.notif-item.unread::after { right: 44px; }
+.notif-x { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.notif-x:hover { background: var(--line); color: var(--text); }
+.notif-markall { border: 0; background: var(--soft-purple); color: var(--purple); font: inherit; font-size: 12px; font-weight: 800; padding: 5px 11px; border-radius: 20px; cursor: pointer; }
+.notif-new.off { background: transparent; color: var(--muted); }
+.fav-star { color: #e8a400; }
+.fav-toggle { border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 800; cursor: pointer; padding: 4px 8px; border-radius: 10px; }
+.fav-toggle.on { color: #b07f00; }
+.fav-toggle:hover { background: rgba(127, 127, 127, 0.12); }
+.continue-card { display: flex; align-items: center; gap: 14px; width: 100%; margin: 0 0 18px; padding: 14px 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.continue-card:hover { border-color: var(--purple); }
+.continue-emoji { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px; background: var(--soft-purple); color: var(--purple); font-size: 22px; font-weight: 900; flex: none; }
+.continue-copy { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.continue-copy small { color: var(--muted); font-weight: 800; font-size: 11.5px; letter-spacing: 0.4px; }
+.continue-copy strong { font-size: 16px; }
+.suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.chip-btn { border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; font-weight: 800; padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+.chip-btn:hover { border-color: var(--purple); }
+.question-matches { margin-top: 24px; }
+.question-matches ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.question-matches button { width: 100%; display: flex; justify-content: space-between; gap: 12px; align-items: center; text-align: left; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.question-matches button:hover { border-color: var(--purple); }
+.question-matches small { color: var(--purple); font-weight: 800; flex: none; }
+.key-hint { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+@media (pointer: coarse) { .key-hint { display: none; } }
+
+/* small phones: nothing may overflow or get cramped below 400px */
+@media (max-width: 400px) {
+  .content { width: 94%; }
+  .auth-card { padding: 22px 18px; }
+  .room-code strong { font-size: 24px; letter-spacing: 4px; }
+  .play-top-right .icon-chip { font-size: 0; gap: 0; padding: 0 10px; }
+  .stat-tiles strong { font-size: 20px; }
+  .result-progress { gap: 18px; }
+  .continue-card { padding: 12px 14px; }
+}
+
+/* fields never push the page wider than the screen */
+.field-row { display: flex; gap: 8px; min-width: 0; }
+.field-row input { flex: 1 1 0; min-width: 0; width: 100%; }
+.field-row > button { flex: none; }
+.set-grid > *, .set-card { min-width: 0; }
+.code-input { letter-spacing: 3px; }
+@media (max-width: 400px) { .code-input { letter-spacing: 1px; } .field-row > .primary-btn { padding-inline: 16px; } }

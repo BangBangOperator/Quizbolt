@@ -16,7 +16,8 @@ import { QUICK_PLAY_COUNT, completeSession, getLeaderboard, startSession, submit
 import { cue } from "@/utils/feedback";
 import { ACHIEVEMENTS, deriveStats, unlockedIds } from "@/utils/achievements";
 import { todayKey } from "@/utils/format";
-import { FEATURED_COUNT, categoryFromSlug, quizPath } from "@/utils/categories";
+import { FEATURED_COUNT, categoryFromSlug, quizPath, sortFavorites } from "@/utils/categories";
+import ContinueCard from "@/components/ContinueCard";
 
 const LETTERS = ["A", "B", "C", "D"];
 
@@ -104,12 +105,13 @@ function QuizFlow({ autoStart }) {
     } catch (err) {
       if (id === requestId.current) setLoadError(err);
     }
-  }, []);
+  }, [forcedLevel]);
 
   useEffect(() => {
     if (autoStart) load(autoStart);
+    const counter = requestId;
     return () => {
-      requestId.current++; // leaving the page cancels a request still in flight
+      counter.current++; // leaving the page cancels a request still in flight
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -152,7 +154,7 @@ function QuizFlow({ autoStart }) {
         cats[r.category][0] += r.correct ? 1 : 0;
         cats[r.category][1] += 1;
       }
-      const entry = { t: Date.now(), day: todayKey(), title: res.title, kind: phase.config.kind, difficulty: res.difficulty, correct: res.correct, total: res.total, points: res.points, bestStreak: res.bestStreak, avgTime: res.avgTime, cats };
+      const entry = { t: Date.now(), day: todayKey(), title: res.title, kind: phase.config.kind, config: autoStart ? { kind: autoStart.kind, ...(autoStart.category ? { category: autoStart.category } : {}) } : null, difficulty: res.difficulty, correct: res.correct, total: res.total, points: res.points, bestStreak: res.bestStreak, avgTime: res.avgTime, cats };
       const before = new Set(unlockedIds(deriveStats(history, best)));
       const after = unlockedIds(deriveStats([...history, entry], { points: Math.max(best.points, res.points), streak: Math.max(best.streak, res.bestStreak) }));
       const newlyUnlocked = after.filter((id) => !before.has(id) && !unlocked[id]);
@@ -214,6 +216,7 @@ function QuizFlow({ autoStart }) {
 /* ---------------------------------------------------------------- Lobby */
 
 function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
+  const { favorites } = useApp();
   // the modal is local to the lobby, so a category picked on another page never auto-opens it here
   const [openName, setOpenName] = useState(null);
   const selected = categories.find((c) => c.name === openName) ?? null; // null = modal closed
@@ -267,6 +270,7 @@ function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
       </section>
 
       <div className="lower-grid">
+        <ContinueCard />
         <section className="topic-section">
           <div className="section-heading compact">
             <div>
@@ -279,7 +283,7 @@ function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
           </div>
           {categories.length === 0 && <CategoryGridSkeleton count={FEATURED_COUNT} />}
           <div className="category-grid">
-            {categories.slice(0, FEATURED_COUNT).map((item) => (
+            {sortFavorites(categories, favorites).slice(0, FEATURED_COUNT).map((item) => (
               <button
                 key={item.name}
                 onClick={() => openModal(item.name)}
@@ -287,7 +291,7 @@ function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
                 className={`category-card ${item.color} ${openName === item.name ? "selected" : ""}`}
               >
                 <span>{item.emoji}</span>
-                <strong>{item.name}</strong>
+                <strong>{item.name}{favorites.includes(item.name) && <span className="fav-star" aria-label="favorite"> ★</span>}</strong>
                 <small>{item.count} questions</small>
               </button>
             ))}
@@ -454,6 +458,7 @@ function Play({ session, categories, questionTime, prefs, onFinish, onQuit }) {
     tick();
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `choose` is re-created every render; the tick only needs these three
   }, [answered, halted, index]);
 
   // keyboard: 1-4 or A-D pick an answer
@@ -534,6 +539,7 @@ function Play({ session, categories, questionTime, prefs, onFinish, onQuit }) {
             {q.q}
           </h2>
 
+          <p className="key-hint" aria-hidden="true">Tip: press 1–{q.options.length} or A–{String.fromCharCode(64 + q.options.length)} to answer · P to pause</p>
           <div className="options" role="group" aria-label="Answers">
             {q.options.map((option, i) => {
               let state = "";
@@ -641,12 +647,32 @@ function Play({ session, categories, questionTime, prefs, onFinish, onQuit }) {
 
 function Results({ result, done, goal, firstName, onReplay, onRetryMissed, retryRound, onExit, exitLabel }) {
   const { title, review, correct, points, avgTime, total, difficulty, bestStreak, newBest, newStreakBest, totalPoints, rankBefore, rankAfter, newlyUnlocked = [] } = result;
+  const toast = useToast();
   const [filter, setFilter] = useState("all"); // "all" | "missed"
   const pct = Math.round((correct / total) * 100);
   const missed = review.filter((r) => !r.correct);
   const shown = filter === "missed" ? missed : review;
   const rankDelta = rankBefore != null && rankAfter != null ? rankBefore - rankAfter : 0; // positive = moved up
   const celebrate = pct >= 80 || newBest;
+
+  // native share sheet on phones, clipboard everywhere else
+  async function share() {
+    const text = `I scored ${correct}/${total} (${pct}%) on ${title} in Quizbolt and earned ${points.toLocaleString("en-US")} points! Can you beat it?`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Quizbolt", text, url: window.location.origin });
+        return;
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return; // the person closed the share sheet
+    }
+    try {
+      await navigator.clipboard.writeText(`${text} ${window.location.origin}`);
+      toast.success("Result copied to clipboard");
+    } catch {
+      toast.error("Couldn't copy your result.");
+    }
+  }
   const headline =
     pct >= 90
       ? `Outstanding, ${firstName}!`
@@ -746,6 +772,9 @@ function Results({ result, done, goal, firstName, onReplay, onRetryMissed, retry
             )}
             <button className={missed.length > 0 && !retryRound ? "secondary-btn" : "primary-btn"} onClick={onReplay}>
               {retryRound ? "Play the full quiz" : "Play again"}
+            </button>
+            <button className="secondary-btn" onClick={share}>
+              Share result
             </button>
             <button className="secondary-btn" onClick={onExit}>
               {exitLabel}

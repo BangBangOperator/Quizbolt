@@ -10,7 +10,8 @@ import { useCatalog } from "@/context/CatalogContext";
 import { getLeaderboard } from "@/api";
 import { useAsync } from "@/hooks/useAsync";
 import { useOpenCategories } from "@/hooks/useNavigation";
-import { FEATURED_COUNT, quizPath } from "@/utils/categories";
+import { FEATURED_COUNT, quizPath, sortFavorites } from "@/utils/categories";
+import ContinueCard from "@/components/ContinueCard";
 import { fmt, todayLabel } from "@/utils/format";
 
 const modes = [
@@ -20,7 +21,7 @@ const modes = [
 ];
 
 export default function Home() {
-  const { firstName, initials, points, quizzesDone, dailyGoal, prefs } = useApp();
+  const { firstName, initials, points, quizzesDone, dailyGoal, prefs, favorites } = useApp();
   const { categories, loading: catsLoading, error: catsError, reload: reloadCats } = useCatalog();
   const navigate = useNavigate();
   const openCategories = useOpenCategories();
@@ -78,6 +79,7 @@ export default function Home() {
       </section>
 
       <div className="lower-grid">
+        <ContinueCard />
         <section className="topic-section">
           <div className="section-heading compact">
             <div>
@@ -92,7 +94,7 @@ export default function Home() {
           {catsLoading && <CategoryGridSkeleton count={FEATURED_COUNT} />}
           {catsError && <ErrorState title="Couldn't load categories" error={catsError} onRetry={reloadCats} />}
           <div className="category-grid">
-            {categories.slice(0, FEATURED_COUNT).map((item) => (
+            {sortFavorites(categories, favorites).slice(0, FEATURED_COUNT).map((item) => (
               <button
                 key={item.name}
                 onClick={() => setOpenName(item.name)}
@@ -100,7 +102,7 @@ export default function Home() {
                 className={`category-card ${item.color} ${openName === item.name ? "selected" : ""}`}
               >
                 <span>{item.emoji}</span>
-                <strong>{item.name}</strong>
+                <strong>{item.name}{favorites.includes(item.name) && <span className="fav-star" aria-label="favorite"> ★</span>}</strong>
                 <small>{item.count} questions</small>
               </button>
             ))}

@@ -33,7 +33,7 @@ export default function Topbar() {
           <input
             type="search"
             aria-label="Search categories"
-            placeholder={inRound ? "Finish your quiz to search" : "Search categories..."}
+            placeholder={inRound ? "Finish your quiz to search" : "Search topics or questions..."}
             disabled={inRound}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

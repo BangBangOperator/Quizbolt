@@ -61,6 +61,7 @@ export default function App() {
             <Topbar />
             <OfflineBanner />
             <ErrorBoundary resetKey={pathname}>
+              <div key={pathname} className="page-fade">
               <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/quiz/:slug?" element={<QuizPage />} />
@@ -72,6 +73,7 @@ export default function App() {
                 <Route path="/friends/:code?" element={<Friends />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
+              </div>
             </ErrorBoundary>
           </main>
 

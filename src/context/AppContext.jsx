@@ -1,8 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { initialsOf, todayKey } from "@/utils/format";
-import { HISTORY_LIMIT } from "@/utils/achievements";
-import { PLAYER_LEVEL, PLAYER_STREAK, START_POINTS, START_QUIZZES } from "@/api/mock/leaderboard";
+import { HISTORY_LIMIT, dayStreak, levelFor } from "@/utils/achievements";
+import { START_POINTS, START_QUIZZES } from "@/api/mock/leaderboard";
 
 // Everything about "who is playing": profile, preferences, theme and progress.
 // Components read it with useApp() instead of receiving a dozen props.
@@ -54,6 +54,7 @@ const systemPrefersDark = () => typeof matchMedia === "function" && matchMedia("
 
 export function AppProvider({ children }) {
   // existing storage keys and formats are kept, so nobody loses their saved settings
+  const themeChosenRef = useRef(false);
   const [dark, setDark] = usePersistentState("quiz-theme", systemPrefersDark, {
     read: (raw) => (raw === "dark" ? true : raw === "light" ? false : undefined),
     write: (v) => (v ? "dark" : "light"),
@@ -81,6 +82,14 @@ export function AppProvider({ children }) {
   const [history, setHistory] = usePersistentState("quiz-history", []);
   const [unlocked, setUnlocked] = usePersistentState("quiz-achievements", {});
   const [account, setAccount] = usePersistentState("quiz-account", null);
+  const [favorites, setFavorites] = usePersistentState("quiz-favorites", [], {
+    read: (raw) => {
+      const v = JSON.parse(raw);
+      return Array.isArray(v) ? v.filter((x) => typeof x === "string") : undefined;
+    },
+  });
+  const [themeChosen, setThemeChosen] = usePersistentState("quiz-theme-chosen", false, { read: (raw) => raw === "1", write: (v) => (v ? "1" : "0") });
+  themeChosenRef.current = themeChosen;
   const [onboarded, setOnboarded] = usePersistentState("quiz-onboarded", false);
 
   const setPref = useCallback((key, value) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs]);
@@ -128,7 +137,7 @@ export function AppProvider({ children }) {
     const mq = matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
       try {
-        if (localStorage.getItem("quiz-theme-chosen")) return;
+        if (themeChosenRef.current) return;
       } catch {
         return;
       }
@@ -138,16 +147,28 @@ export function AppProvider({ children }) {
     return () => mq.removeEventListener("change", onChange);
   }, [setDark]);
 
+  // "system" follows the OS; picking Light or Dark pins the choice
+  const setThemeMode = useCallback(
+    (mode) => {
+      if (mode === "system") {
+        setThemeChosen(false);
+        setDark(systemPrefersDark());
+      } else {
+        setThemeChosen(true);
+        setDark(mode === "dark");
+      }
+    },
+    [setThemeChosen, setDark],
+  );
+
+  const toggleFavorite = useCallback((categoryName) => setFavorites((f) => (f.includes(categoryName) ? f.filter((x) => x !== categoryName) : [...f, categoryName])), [setFavorites]);
+
   const chooseDark = useCallback(
     (value) => {
-      try {
-        localStorage.setItem("quiz-theme-chosen", "1");
-      } catch {
-        /* ignore */
-      }
+      setThemeChosen(true);
       setDark(typeof value === "function" ? value : Boolean(value));
     },
-    [setDark],
+    [setDark, setThemeChosen],
   );
 
   const value = useMemo(
@@ -156,8 +177,12 @@ export function AppProvider({ children }) {
       setName,
       initials: initialsOf(name),
       firstName: name.trim().split(/\s+/)[0],
-      level: PLAYER_LEVEL, // placeholders until the profile comes from the backend
-      streak: PLAYER_STREAK,
+      level: levelFor(progress.points),
+      streak: dayStreak(history),
+      favorites,
+      toggleFavorite,
+      themeMode: themeChosen ? (dark ? "dark" : "light") : "system",
+      setThemeMode,
       dark,
       setDark: chooseDark,
       sidebarOpen,
@@ -179,7 +204,7 @@ export function AppProvider({ children }) {
       completeQuiz,
       resetProgress,
     }),
-    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, best, history, unlocked, account, signIn, signOut, onboarded, setOnboarded, completeQuiz, resetProgress],
+    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, best, history, favorites, toggleFavorite, themeChosen, setThemeMode, unlocked, account, signIn, signOut, onboarded, setOnboarded, completeQuiz, resetProgress],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

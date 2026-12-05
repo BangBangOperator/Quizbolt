@@ -39,8 +39,8 @@ export default function Sidebar({ navActive }) {
       <div className="streak-card">
         <div className="streak-icon">🔥</div>
         <div>
-          <strong>{streak} day streak!</strong>
-          <p>Keep it going</p>
+          <strong>{streak > 0 ? `${streak} day streak!` : "No streak yet"}</strong>
+          <p>{streak > 0 ? "Keep it going" : "Play a quiz to start one"}</p>
         </div>
       </div>
       <div className="sidebar-footer">

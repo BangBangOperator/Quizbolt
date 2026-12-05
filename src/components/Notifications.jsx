@@ -1,45 +1,54 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/Icon";
 import { RowsSkeleton } from "@/components/Skeleton";
 import ErrorState from "@/components/ErrorState";
-import { getNotifications } from "@/api";
+import { getLeaderboard, getNotifications } from "@/api";
 import { useAsync } from "@/hooks/useAsync";
+import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/context/AppContext";
 
-// Bell button + dropdown panel.
+// Bell button + dropdown panel. Each item opens the page it is about, can be dismissed with ✕,
+// and "Mark all as read" clears the unread state. Read and dismissed ids are remembered.
 export default function Notifications() {
-  const { prefs } = useApp();
-  const { data, error, loading, reload } = useAsync(getNotifications, []);
+  const { prefs, points, quizzesDone, initials, streak } = useApp();
+  const navigate = useNavigate();
+  const { data, error, loading, reload } = useAsync(async () => {
+    // the rank notification shows the real position on this week's board
+    const board = await getLeaderboard({ period: "week", scope: "everyone", points, quizzesDone, initials }).catch(() => null);
+    return getNotifications({ rank: board?.me.rank, move: board?.me.move ?? 0, streak });
+  }, [points, quizzesDone, streak]);
   const [open, setOpen] = useState(false);
   const [showDot, setShowDot] = useState(true);
-  const [readIds, setReadIds] = useState(() => new Set());
+  const [state, setState] = usePersistentState("quiz-notifs", { read: [], dismissed: [] }, {
+    read: (raw) => {
+      const v = JSON.parse(raw);
+      return Array.isArray(v?.read) && Array.isArray(v?.dismissed) ? v : undefined;
+    },
+  });
   const wrapRef = useRef(null);
-  const readTimer = useRef(null);
 
-  const visible = (data ?? []).filter((n) => prefs[n.type]).map((n) => ({ ...n, unread: n.unread && !readIds.has(n.id) }));
+  const visible = (data ?? [])
+    .filter((n) => prefs[n.type] && !state.dismissed.includes(n.id))
+    .map((n) => ({ ...n, unread: !state.read.includes(n.id) }));
   const newCount = visible.filter((n) => n.unread).length;
 
-  function openPanel() {
-    clearTimeout(readTimer.current);
-    setOpen(true);
-    setShowDot(false);
-  }
+  const markRead = (ids) => setState((s) => ({ ...s, read: [...new Set([...s.read, ...ids])] }));
+  const dismiss = (id) => setState((s) => ({ read: [...new Set([...s.read, id])], dismissed: [...s.dismissed, id] }));
 
-  function closePanel() {
+  function openItem(n) {
+    markRead([n.id]);
     setOpen(false);
-    // mark everything as read once the panel has finished closing
-    readTimer.current = setTimeout(() => setReadIds((ids) => new Set([...ids, ...(data ?? []).map((n) => n.id)])), 300);
+    if (n.href) navigate(n.href);
   }
-
-  useEffect(() => () => clearTimeout(readTimer.current), []);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) closePanel();
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
     };
     const onKeyDown = (e) => {
-      if (e.key === "Escape") closePanel();
+      if (e.key === "Escape") setOpen(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -47,25 +56,33 @@ export default function Notifications() {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, data]);
+  }, [open]);
 
   return (
     <div className="notif-wrap" ref={wrapRef}>
       <button
         className="round-btn notification"
-        aria-label="Notifications"
+        aria-label={newCount > 0 ? `Notifications, ${newCount} unread` : "Notifications"}
         aria-haspopup="true"
         aria-expanded={open}
-        onClick={() => (open ? closePanel() : openPanel())}
+        onClick={() => {
+          setOpen((o) => !o);
+          setShowDot(false);
+        }}
       >
         <Icon name="bell" size={19} />
         <i className={showDot && newCount > 0 ? "" : "gone"} />
       </button>
-      <div className={open ? "notif-panel open" : "notif-panel"} role="region" aria-label="Notifications" aria-hidden={!open}>
+      <div className={open ? "notif-panel open" : "notif-panel"} role="region" aria-label="Notifications" aria-hidden={!open} inert={!open}>
         <div className="notif-head">
           <strong>Notifications</strong>
-          {newCount > 0 && <span className="notif-new">{newCount} new</span>}
+          {newCount > 0 ? (
+            <button className="notif-markall" onClick={() => markRead(visible.map((n) => n.id))}>
+              Mark all as read
+            </button>
+          ) : (
+            <span className="notif-new off">All read</span>
+          )}
         </div>
         <ul className="notif-list">
           {loading && !data && (
@@ -81,12 +98,17 @@ export default function Notifications() {
           {data && visible.length === 0 && <li className="notif-empty">You're all caught up. Nothing new here.</li>}
           {visible.map((n, i) => (
             <li key={n.id} className={n.unread ? "notif-item unread" : "notif-item"} style={{ "--i": i }}>
-              <span className={`notif-icon ${n.color}`}>{n.emoji}</span>
-              <div className="notif-copy">
-                <strong>{n.title}</strong>
-                <p>{n.text}</p>
-                <small>{n.time}</small>
-              </div>
+              <button className="notif-open" onClick={() => openItem(n)}>
+                <span className={`notif-icon ${n.color}`}>{n.emoji}</span>
+                <span className="notif-copy">
+                  <strong>{n.title}</strong>
+                  <p>{n.text}</p>
+                  <small>{n.time}</small>
+                </span>
+              </button>
+              <button className="notif-x" onClick={() => dismiss(n.id)} aria-label={`Dismiss: ${n.title}`}>
+                <Icon name="close" size={14} />
+              </button>
             </li>
           ))}
         </ul>

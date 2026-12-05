@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useApp } from "@/context/AppContext";
 import { useToast } from "@/context/ToastContext";
+import { deleteAccount } from "@/api";
 import { DIFFICULTY_OPTIONS } from "@/components/DifficultyPicker";
 
 export const TIME_OPTIONS = [
@@ -11,6 +12,7 @@ export const TIME_OPTIONS = [
 ];
 
 const THEME_OPTIONS = [
+  { id: "system", label: "System" },
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
 ];
@@ -144,9 +146,11 @@ function ProfileCard({ name, initials, onSaveName }) {
 }
 
 export default function Settings() {
-  const { name, setName: onSaveName, initials, dark, setDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs: onResetPrefs, resetProgress: onResetProgress } = useApp();
+  const { name, setName: onSaveName, initials, dark, themeMode, setThemeMode, account, signOut, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs: onResetPrefs, resetProgress: onResetProgress } = useApp();
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [busyDelete, setBusyDelete] = useState(false);
   const confirmRef = useRef(null);
 
   useEffect(() => {
@@ -173,12 +177,12 @@ export default function Settings() {
           <ProfileCard name={name} initials={initials} onSaveName={onSaveName} />
 
           <Card eyebrow="LOOK & FEEL" title="Appearance">
-            <Row icon={dark ? "moon" : "sun"} tint="yellow" title="Theme" text="Switch between light and dark.">
+            <Row icon={dark ? "moon" : "sun"} tint="yellow" title="Theme" text="Light, dark, or follow your device.">
               <Segmented
                 label="Theme"
                 options={THEME_OPTIONS}
-                value={dark ? "dark" : "light"}
-                onChange={(id) => setDark(id === "dark")}
+                value={themeMode}
+                onChange={setThemeMode}
               />
             </Row>
             <Row
@@ -247,7 +251,7 @@ export default function Settings() {
                 Restore
               </button>
             </Row>
-            <Row icon="trash" tint="rose" title="Reset progress" text="Sets your points and daily goal back to the start.">
+            <Row icon="trash" tint="rose" title="Reset progress" text="Clears your points, round history, achievements and daily goal.">
               {!confirming && (
                 <button type="button" className="secondary-btn small danger" onClick={() => setConfirming(true)}>
                   Reset
@@ -257,7 +261,7 @@ export default function Settings() {
             {confirming && (
               <div className="confirm-box" role="alertdialog" aria-label="Confirm reset progress">
                 <p>
-                  <strong>Reset all progress?</strong> Your points and daily goal go back to the start. This can't be undone.
+                  <strong>Reset all progress?</strong> Your points, round history and achievements are cleared. This can't be undone.
                 </p>
                 <div className="confirm-actions">
                   <button type="button" className="secondary-btn small" onClick={() => setConfirming(false)}>
@@ -277,6 +281,48 @@ export default function Settings() {
                   </button>
                 </div>
               </div>
+            )}
+            {account && (
+              <>
+                <Row icon="trash" tint="rose" title="Delete account" text={`Removes ${account.email} and clears your progress on this device.`}>
+                  {!deleting && (
+                    <button type="button" className="secondary-btn small danger" onClick={() => setDeleting(true)}>
+                      Delete
+                    </button>
+                  )}
+                </Row>
+                {deleting && (
+                  <div className="confirm-box" role="alertdialog" aria-label="Confirm delete account">
+                    <p>
+                      <strong>Delete your account?</strong> This can't be undone.
+                    </p>
+                    <div className="confirm-actions">
+                      <button type="button" className="secondary-btn small" onClick={() => setDeleting(false)} disabled={busyDelete}>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-btn small danger-fill"
+                        disabled={busyDelete}
+                        onClick={async () => {
+                          setBusyDelete(true);
+                          try {
+                            await deleteAccount(account.email);
+                            onResetProgress();
+                            signOut();
+                            toast.success("Account deleted");
+                          } catch {
+                            toast.error("Couldn't delete your account. Try again.");
+                            setBusyDelete(false);
+                          }
+                        }}
+                      >
+                        {busyDelete ? "Deleting…" : "Yes, delete"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </Card>
         </div>

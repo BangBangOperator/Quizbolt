@@ -43,3 +43,22 @@ export const ACHIEVEMENTS = [
 
 export const unlockedIds = (stats) => ACHIEVEMENTS.filter((a) => a.value(stats) >= a.goal).map((a) => a.id);
 export const HISTORY_LIMIT = 200;
+
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// consecutive days with at least one round, counting back from today. Not having played yet today
+// doesn't break the streak until the day is over.
+export function dayStreak(history, now = new Date()) {
+  const days = new Set(history.map((h) => h.day));
+  const d = new Date(now);
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  let n = 0;
+  while (days.has(dayKey(d))) {
+    n++;
+    d.setDate(d.getDate() - 1);
+  }
+  return n;
+}
+
+export const POINTS_PER_LEVEL = 540;
+export const levelFor = (points) => Math.max(1, Math.floor(points / POINTS_PER_LEVEL));

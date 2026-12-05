@@ -27,8 +27,14 @@ export const completeSession = (sessionId) => request(() => server.finishSession
 /** -> { rows, me, next, behind, period, scope } */
 export const getLeaderboard = (params) => request(() => server.leaderboard(params));
 
-/** -> [{ id, emoji, type, color, title, text, time, unread }] */
-export const getNotifications = () => request(() => server.listNotifications());
+/** params: { rank, move, streak } -> [{ id, emoji, type, color, title, text, time, href }] */
+export const getNotifications = (params) => request(() => server.listNotifications(params));
+
+/** Question search (text only, never answers). -> [{ id, q, category }] */
+export const searchQuestions = (term) => request(() => server.searchQuestions({ term }), { latency: 120 });
+
+/** Mock: removes the account. -> { deleted: true } */
+export const deleteAccount = (email) => request(() => server.deleteAccount({ email }), { latency: 400 });
 
 /* ------------------------------------------------------------------ auth */
 /** -> { user: { name, email } }. Throws ApiError (validation | email_taken) */
