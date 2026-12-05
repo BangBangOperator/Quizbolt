@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Icon } from "./Icon";
+import CategoryModal from "./CategoryModal";
 import DailyGoal from "./DailyGoal";
 import { bank } from "./questions";
 import { categories } from "./categoryData";
@@ -22,20 +23,6 @@ export default function Categories({ query = "", onClearQuery, category, setCate
     setOpenName(null);
     setCategory(null);
   }
-
-  // while the modal is open: Esc closes it and the page behind can't scroll
-  useEffect(() => {
-    if (!selected) return;
-    const onKey = (e) => e.key === "Escape" && closeModal();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.name]);
 
   return (
     <div className="content quiz-view">
@@ -88,27 +75,13 @@ export default function Categories({ query = "", onClearQuery, category, setCate
         </div>
 
         {selected && (
-          <div className="modal-backdrop" onClick={closeModal}>
-            <div
-              className="quiz-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="quiz-modal-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button className="modal-close" onClick={closeModal} aria-label="Close" autoFocus>
-                <Icon name="close" size={18} />
-              </button>
-              <div className="start-icon modal-icon">{selected.emoji}</div>
-              <strong id="quiz-modal-title">{selected.name} quiz</strong>
-              <span className="start-meta">
-                {count} questions · about {Math.max(1, Math.round((count * questionTime) / 60))} min
-              </span>
-              <button className="primary-btn" onClick={() => onStart(selected.name)}>
-                Start quiz <Icon name="arrow" size={18} />
-              </button>
-            </div>
-          </div>
+          <CategoryModal
+            category={selected}
+            count={count}
+            questionTime={questionTime}
+            onClose={closeModal}
+            onStart={() => onStart(selected.name)}
+          />
         )}
       </section>
     </div>

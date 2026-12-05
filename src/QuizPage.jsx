@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "./Icon";
+import CategoryModal from "./CategoryModal";
 import DailyGoal from "./DailyGoal";
 import { bank, createSession, QUICK_PLAY_COUNT } from "./questions";
 import { FEATURED_COUNT, categoryFromSlug, quizPath } from "./categoryData";
@@ -115,8 +116,20 @@ function QuizFlow({ categories, category, setCategory, autoStart, onSeeAll, done
 /* ---------------------------------------------------------------- Lobby */
 
 function Lobby({ categories, category, setCategory, done, goal, questionTime, onStart, onSeeAll }) {
-  const selected = categories.find((c) => c.name === category) ?? null; // null = nothing picked yet
+  // the modal is local to the lobby, so a category picked on another page never auto-opens it here
+  const [openName, setOpenName] = useState(null);
+  const selected = categories.find((c) => c.name === openName) ?? null; // null = modal closed
   const count = selected ? bank[selected.name].length : 0;
+
+  function openModal(name) {
+    setCategory(name);
+    setOpenName(name);
+  }
+
+  function closeModal() {
+    setOpenName(null);
+    setCategory(null);
+  }
 
   return (
     <div className="content quiz-view">
@@ -168,9 +181,9 @@ function Lobby({ categories, category, setCategory, done, goal, questionTime, on
             {categories.slice(0, FEATURED_COUNT).map((item) => (
               <button
                 key={item.name}
-                onClick={() => setCategory(item.name)}
-                aria-pressed={category === item.name}
-                className={`category-card ${item.color} ${category === item.name ? "selected" : ""}`}
+                onClick={() => openModal(item.name)}
+                aria-pressed={openName === item.name}
+                className={`category-card ${item.color} ${openName === item.name ? "selected" : ""}`}
               >
                 <span>{item.emoji}</span>
                 <strong>{item.name}</strong>
@@ -180,18 +193,13 @@ function Lobby({ categories, category, setCategory, done, goal, questionTime, on
           </div>
 
           {selected && (
-          <div className="start-card">
-            <div className="start-icon">{selected.emoji}</div>
-            <div className="start-info">
-              <strong>{selected.name} quiz</strong>
-              <span className="start-meta">
-                {count} questions · about {Math.round((count * questionTime) / 60)} min
-              </span>
-            </div>
-            <button className="primary-btn" onClick={() => onStart({ kind: "category", category: selected.name })}>
-              Start quiz <Icon name="arrow" size={18} />
-            </button>
-          </div>
+            <CategoryModal
+              category={selected}
+              count={count}
+              questionTime={questionTime}
+              onClose={closeModal}
+              onStart={() => onStart({ kind: "category", category: selected.name })}
+            />
           )}
         </section>
 
