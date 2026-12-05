@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useApp } from "@/context/AppContext";
 import { useToast } from "@/context/ToastContext";
+import { DIFFICULTY_OPTIONS } from "@/components/DifficultyPicker";
 
 export const TIME_OPTIONS = [
   { id: 15, label: "15s" },
@@ -209,6 +210,15 @@ export default function Settings() {
                 value={prefs.questionTime}
                 onChange={(v) => setPref("questionTime", v)}
               />
+            </Row>
+            <Row icon="star" tint="yellow" title="Difficulty" text="Easy gives more time, hard pays more points.">
+              <Segmented label="Difficulty" options={DIFFICULTY_OPTIONS} value={prefs.difficulty} onChange={(v) => setPref("difficulty", v)} />
+            </Row>
+            <Row icon="bolt" tint="pink" title="Sound effects" text="Short chimes for right and wrong answers.">
+              <Switch checked={prefs.sound} onChange={(v) => setPref("sound", v)} label="Sound effects" />
+            </Row>
+            <Row icon="bolt" tint="blue" title="Vibration" text="A small buzz on answers, on phones that support it.">
+              <Switch checked={prefs.haptics} onChange={(v) => setPref("haptics", v)} label="Vibration" />
             </Row>
           </Card>
 

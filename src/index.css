@@ -3015,3 +3015,70 @@ main {
     bottom: 88px; /* above the bottom nav */
   }
 }
+
+/* ---------------------------------------------------- quiz upgrades: step 3 */
+.play-top-right { display: flex; align-items: center; gap: 8px; }
+.icon-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line, rgba(0, 0, 0, 0.1)); background: transparent;
+  color: inherit; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.icon-chip:hover:not(:disabled) { background: rgba(127, 127, 127, 0.12); }
+.icon-chip:disabled { opacity: 0.4; cursor: default; }
+.icon-chip:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.streak-chip {
+  display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 999px;
+  background: #ffe7d4; color: #8a3b00; font-weight: 800; font-size: 14px;
+  animation: streak-pop 0.35s ease;
+}
+.app.dark .streak-chip { background: rgba(255, 150, 80, 0.2); color: #ffc79a; }
+@keyframes streak-pop { 0% { transform: scale(0.7); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+.bonus-tag {
+  margin-left: 8px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  background: #ffe7d4; color: #8a3b00;
+}
+.app.dark .bonus-tag { background: rgba(255, 150, 80, 0.2); color: #ffc79a; }
+.explain {
+  margin: 10px 0 0; padding: 12px 14px; border-radius: 14px; font-size: 14px; line-height: 1.5;
+  background: rgba(127, 127, 127, 0.1);
+}
+.question-card.concealed .question-text, .question-card.concealed .options { filter: blur(14px); pointer-events: none; user-select: none; }
+
+.difficulty { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.difficulty-hint { opacity: 0.7; font-size: 12px; text-align: center; }
+.lobby-difficulty { margin-top: 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.lobby-difficulty .difficulty { align-items: flex-start; }
+.quiz-modal .difficulty { margin: 4px 0 8px; }
+
+.badge-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 4px 0 8px; }
+.result-badge {
+  padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 800;
+  background: #fff1bd; color: #6b5200; animation: streak-pop 0.5s ease;
+}
+.app.dark .result-badge { background: rgba(255, 215, 90, 0.2); color: #ffe48a; }
+.result-progress {
+  display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; margin: 14px 0 4px;
+  padding: 14px 18px; border-radius: 16px; background: rgba(127, 127, 127, 0.08);
+}
+.result-progress span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.result-progress small { opacity: 0.7; font-size: 12px; }
+.result-progress strong { font-size: 18px; }
+.result-progress em { font-style: normal; font-size: 13px; }
+.result-progress em.up { color: #168a5b; }
+.result-progress em.down { color: #c2410c; }
+.review-why { display: block; margin-top: 4px; opacity: 0.85; }
+.review .section-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.confetti { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 60; }
+.confetti i {
+  position: absolute; top: -20px; opacity: 0;
+  animation-name: confetti-fall; animation-timing-function: ease-in; animation-fill-mode: forwards;
+}
+@keyframes confetti-fall {
+  0% { transform: translate(0, 0) rotate(0); opacity: 1; }
+  100% { transform: translate(var(--drift), 105vh) rotate(720deg); opacity: 0.9; }
+}
+@media (max-width: 700px) {
+  .play-top-right { gap: 6px; }
+  .icon-chip { padding: 0 10px; }
+}

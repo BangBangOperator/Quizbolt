@@ -6,21 +6,22 @@ import { request } from "./client";
 import * as server from "./mock/server";
 
 export { ApiError } from "./client";
-export { QUICK_PLAY_COUNT } from "./mock/server";
+export { QUICK_PLAY_COUNT, DIFFICULTIES } from "./mock/server";
 
 /** [{ name, slug, emoji, color, count }] */
 export const getCategories = () => request(() => server.listCategories());
 
 /**
- * Start a round. config: { kind: "quick" } | { kind: "category", category }
- * -> { id, title, questions: [{ id, q, category, options }] }   (never includes answers)
+ * Start a round. config: { kind: "quick" } | { kind: "category", category } | { kind: "retry", ids },
+ *   plus { difficulty: "easy"|"medium"|"hard", questionTime }
+ * -> { id, title, difficulty, timeLimit, questions: [{ id, q, category, options }] }   (never includes answers)
  */
 export const startSession = (config) => request(() => server.createSession(config));
 
-/** Grade one answer. picked = option index, or -1 when time ran out. -> { correct, correctIndex, earned } */
+/** Grade one answer. picked = option index, or -1 when time ran out. -> { correct, correctIndex, explanation, streak, streakBonus, earned } */
 export const submitAnswer = (payload) => request(() => server.gradeAnswer(payload), { latency: 120 });
 
-/** Close the round. -> { title, total, correct, points, avgTime, review: [...] }  (safe to call twice) */
+/** Close the round. -> { title, difficulty, bestStreak, total, correct, points, avgTime, review: [...] }  (safe to call twice) */
 export const completeSession = (sessionId) => request(() => server.finishSession({ sessionId }));
 
 /** -> { rows, me, next, behind, period, scope } */

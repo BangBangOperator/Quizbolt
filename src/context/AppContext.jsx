@@ -17,6 +17,9 @@ export function useApp() {
 
 export const DEFAULT_PREFS = {
   questionTime: 20,
+  difficulty: "medium",
+  sound: true,
+  haptics: true,
   reduceMotion: false,
   notifRank: true,
   notifStreak: true,
@@ -32,6 +35,7 @@ function readPrefs(raw) {
   for (const key of Object.keys(DEFAULT_PREFS)) {
     if (saved && key in saved) merged[key] = saved[key];
   }
+  if (!["easy", "medium", "hard"].includes(merged.difficulty)) merged.difficulty = DEFAULT_PREFS.difficulty;
   if (![15, 20, 30].includes(merged.questionTime)) merged.questionTime = DEFAULT_PREFS.questionTime;
   return merged;
 }
@@ -64,16 +68,26 @@ export function AppProvider({ children }) {
   const [prefs, setPrefs] = usePersistentState("quiz-prefs", DEFAULT_PREFS, { read: readPrefs });
   const [progress, setProgress] = usePersistentState("quiz-progress", freshProgress, { read: readProgress });
 
+  // personal bests, kept across days
+  const [best, setBest] = usePersistentState("quiz-best", { points: 0, streak: 0 }, {
+    read: (raw) => {
+      const v = JSON.parse(raw);
+      return v && Number.isFinite(v.points) && Number.isFinite(v.streak) ? { points: v.points, streak: v.streak } : undefined;
+    },
+  });
+
   const setPref = useCallback((key, value) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs]);
 
   const completeQuiz = useCallback(
-    ({ points }) =>
+    ({ points, bestStreak = 0 }) => {
+      setBest((b) => ({ points: Math.max(b.points, points), streak: Math.max(b.streak, bestStreak) }));
       setProgress((p) => ({
         points: p.points + points,
         quizzesDone: (p.day === todayKey() ? p.quizzesDone : 0) + 1,
         day: todayKey(),
-      })),
-    [setProgress],
+      }));
+    },
+    [setProgress, setBest],
   );
 
   const resetPrefs = useCallback(() => {
@@ -82,7 +96,10 @@ export function AppProvider({ children }) {
     setSidebarOpen(true);
   }, [setPrefs, setDark, setSidebarOpen]);
 
-  const resetProgress = useCallback(() => setProgress(freshProgress()), [setProgress]);
+  const resetProgress = useCallback(() => {
+    setProgress(freshProgress());
+    setBest({ points: 0, streak: 0 });
+  }, [setProgress, setBest]);
 
   // follow the OS theme until the person picks one themselves
   useEffect(() => {
@@ -130,10 +147,11 @@ export function AppProvider({ children }) {
       points: progress.points,
       quizzesDone: progress.quizzesDone,
       dailyGoal: DAILY_GOAL,
+      best,
       completeQuiz,
       resetProgress,
     }),
-    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, completeQuiz, resetProgress],
+    [name, setName, dark, chooseDark, sidebarOpen, setSidebarOpen, prefs, setPref, resetPrefs, progress, best, completeQuiz, resetProgress],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

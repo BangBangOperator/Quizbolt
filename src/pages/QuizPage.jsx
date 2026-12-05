@@ -4,13 +4,16 @@ import { Icon } from "@/components/Icon";
 import CategoryModal from "@/components/CategoryModal";
 import Modal from "@/components/Modal";
 import DailyGoal from "@/components/DailyGoal";
+import Confetti from "@/components/Confetti";
+import DifficultyPicker from "@/components/DifficultyPicker";
 import ErrorState from "@/components/ErrorState";
 import { CategoryGridSkeleton, Skeleton } from "@/components/Skeleton";
 import { useApp } from "@/context/AppContext";
 import { useCatalog } from "@/context/CatalogContext";
 import { useToast } from "@/context/ToastContext";
 import { useOpenCategories } from "@/hooks/useNavigation";
-import { QUICK_PLAY_COUNT, completeSession, startSession, submitAnswer } from "@/api";
+import { QUICK_PLAY_COUNT, completeSession, getLeaderboard, startSession, submitAnswer } from "@/api";
+import { cue } from "@/utils/feedback";
 import { FEATURED_COUNT, categoryFromSlug, quizPath } from "@/utils/categories";
 
 const LETTERS = ["A", "B", "C", "D"];
@@ -69,7 +72,7 @@ function QuizLoading({ label = "Loading your questions…" }) {
 
 function QuizFlow({ autoStart }) {
   const { categories } = useCatalog();
-  const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz } = useApp();
+  const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz, points, best, initials } = useApp();
   const questionTime = prefs.questionTime;
   const onSeeAll = useOpenCategories();
   const navigate = useNavigate();
@@ -81,6 +84,8 @@ function QuizFlow({ autoStart }) {
   const [loadError, setLoadError] = useState(null);
   const requestId = useRef(0);
   const pointsApplied = useRef(false);
+  const prefsRef = useRef(prefs); // read when a round starts, without re-creating `load`
+  prefsRef.current = prefs;
 
   // asks the server for a fresh set of questions; only the latest request is allowed to win
   const load = useCallback(async (config) => {
@@ -89,7 +94,7 @@ function QuizFlow({ autoStart }) {
     setPhase({ view: "loading", config });
     pointsApplied.current = false;
     try {
-      const session = await startSession(config);
+      const session = await startSession({ ...config, difficulty: prefsRef.current.difficulty, questionTime: prefsRef.current.questionTime });
       if (id === requestId.current) setPhase({ view: "play", config, session });
     } catch (err) {
       if (id === requestId.current) setLoadError(err);
@@ -123,11 +128,23 @@ function QuizFlow({ autoStart }) {
   // The server grades the round. Throws on failure so <Play> can offer a retry.
   async function finish() {
     const res = await completeSession(phase.session.id);
+    let extra = {};
     if (!pointsApplied.current) {
       pointsApplied.current = true; // a retry after a lost response must not pay out twice
-      completeQuiz({ points: res.points });
+      // what changed because of this round: a new personal best, and the move up (or down) the board
+      const board = (p) => getLeaderboard({ period: "week", scope: "everyone", points: p, quizzesDone: done, initials }).then((b) => b.me.rank);
+      const ranks = await Promise.all([board(points), board(points + res.points)]).catch(() => null);
+      extra = {
+        newBest: res.points > best.points && best.points > 0,
+        newStreakBest: res.bestStreak > best.streak && res.bestStreak >= 3,
+        totalPoints: points + res.points,
+        rankBefore: ranks?.[0] ?? null,
+        rankAfter: ranks?.[1] ?? null,
+      };
+      completeQuiz({ points: res.points, bestStreak: res.bestStreak });
+      cue("finish", prefs);
     }
-    setPhase((p) => ({ ...p, view: "results", ...res }));
+    setPhase((p) => ({ ...p, view: "results", ...res, ...extra }));
   }
 
   if (phase.view === "loading") {
@@ -151,7 +168,8 @@ function QuizFlow({ autoStart }) {
         key={phase.session.id}
         session={phase.session}
         categories={categories}
-        questionTime={questionTime}
+        questionTime={phase.session.timeLimit ?? questionTime}
+        prefs={prefs}
         onFinish={finish}
         onQuit={leave}
       />
@@ -165,7 +183,9 @@ function QuizFlow({ autoStart }) {
         done={done}
         goal={goal}
         firstName={firstName}
-        onReplay={() => load(phase.config)}
+        onReplay={() => load(autoStart ?? phase.config)}
+        onRetryMissed={(ids) => load({ kind: "retry", ids })}
+        retryRound={phase.config.kind === "retry"}
         onExit={leave}
         exitLabel={origin ? "Back to categories" : "Back to quizzes"}
       />
@@ -223,6 +243,10 @@ function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
               <Icon name="arrow" size={18} />
             </span>
           </button>
+        </div>
+        <div className="lobby-difficulty">
+          <span className="eyebrow">DIFFICULTY</span>
+          <DifficultyPicker />
         </div>
       </section>
 
@@ -297,7 +321,7 @@ function Lobby({ categories, done, goal, questionTime, onStart, onSeeAll }) {
 
 const secondsLeft = (deadline) => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 
-function Play({ session, categories, questionTime, onFinish, onQuit }) {
+function Play({ session, categories, questionTime, prefs, onFinish, onQuit }) {
   const { questions } = session;
   const toast = useToast();
   const [index, setIndex] = useState(0);
@@ -308,6 +332,9 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
   const [answeredCount, setAnsweredCount] = useState(0);
   const [finishing, setFinishing] = useState(false);
   const [quitting, setQuitting] = useState(false); // quit confirmation open (also pauses the clock)
+  const [paused, setPaused] = useState(false); // pause dialog open (hides the question and stops the clock)
+  const [streak, setStreak] = useState(0); // right answers in a row, as reported by the server
+  const halted = quitting || paused;
   const stageRef = useRef(null);
   const nextRef = useRef(null);
   // Synchronous guards. React state only updates on the next render, so two events that
@@ -331,7 +358,9 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
     try {
       const result = await submitAnswer({ sessionId: session.id, questionId: q.id, picked: pick, timeLeft: left, questionTime });
       setGrade(result);
+      setStreak(result.streak);
       setAnsweredCount((n) => n + 1);
+      cue(result.correct ? (result.streak >= 3 ? "streak" : "correct") : "wrong", prefs);
     } catch (err) {
       setSubmitError({ pick, left });
       toast.error(err.code === "session_expired" ? err.message : "Couldn't submit your answer. Check your connection and try again.");
@@ -369,6 +398,10 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
   }
 
   // quitting a round that already has answers asks first; an untouched round just closes
+  function requestPause() {
+    if (!answered) setPaused(true);
+  }
+
   function requestQuit() {
     if (index > 0 || answered) setQuitting(true);
     else onQuit();
@@ -387,16 +420,16 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
 
   // the quit dialog pauses the clock: push the deadline back by however long it stayed open
   useEffect(() => {
-    if (quitting) pausedAtRef.current = Date.now();
+    if (halted) pausedAtRef.current ??= Date.now();
     else if (pausedAtRef.current) {
       deadlineRef.current += Date.now() - pausedAtRef.current;
       pausedAtRef.current = null;
     }
-  }, [quitting]);
+  }, [halted]);
 
   // countdown: re-read the deadline a few times a second while the question is open
   useEffect(() => {
-    if (answered || quitting) return;
+    if (answered || halted) return;
     const tick = () => {
       const left = secondsLeft(deadlineRef.current);
       setTimeLeft(left);
@@ -405,16 +438,17 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
     tick();
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
-  }, [answered, quitting, index]);
+  }, [answered, halted, index]);
 
   // keyboard: 1-4 or A-D pick an answer
   useEffect(() => {
     const onKey = (e) => {
-      if (quitting) return;
+      if (halted) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
       const key = e.key.toLowerCase();
       const i = "1234".includes(key) && key.length === 1 ? "1234".indexOf(key) : "abcd".indexOf(key);
+      if (key === "p") return requestPause();
       if (key.length === 1 && i >= 0 && i < q.options.length) choose(i);
     };
     window.addEventListener("keydown", onKey);
@@ -444,6 +478,15 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           <p className="eyebrow">
             QUESTION {index + 1} OF {questions.length}
           </p>
+          <div className="play-top-right">
+          {streak >= 2 && (
+            <span className="streak-chip" aria-label={`${streak} correct in a row`}>
+              🔥 {streak}
+            </span>
+          )}
+          <button className="icon-chip" onClick={requestPause} disabled={answered} aria-label="Pause" aria-keyshortcuts="P" title="Pause (P)">
+            <Icon name="clock" size={16} /> Pause
+          </button>
           <div
             className={`timer-chip${!answered && timeLeft <= 5 ? " low" : ""}`}
             role="timer"
@@ -452,6 +495,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           >
             <Icon name="clock" size={16} />
             {timeLeft}s
+          </div>
           </div>
         </div>
 
@@ -466,7 +510,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           <i style={{ width: `${progress}%` }} />
         </div>
 
-        <section key={index} className="question-card" ref={stageRef} tabIndex={-1} aria-labelledby="question-text">
+        <section key={index} className={`question-card${paused ? " concealed" : ""}`} ref={stageRef} tabIndex={-1} aria-labelledby="question-text">
           <span className={`cat-pill ${meta.color}`}>
             <span aria-hidden="true">{meta.emoji}</span> {q.category}
           </span>
@@ -513,6 +557,7 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
                   {grade.correct ? (
                     <>
                       <Icon name="check" size={18} /> Correct! +{grade.earned} pts
+                      {grade.streakBonus > 0 && <span className="bonus-tag">🔥 {grade.streak} in a row · +{grade.streakBonus}</span>}
                     </>
                   ) : (
                     <>
@@ -523,6 +568,11 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
                     </>
                   )}
                 </p>
+                {grade.explanation && (
+                  <p className="explain">
+                    <strong>Why?</strong> {grade.explanation}
+                  </p>
+                )}
                 <button ref={nextRef} className="primary-btn" onClick={next} disabled={finishing}>
                   {finishing ? "Loading results…" : isLast ? "See results" : "Next question"} <Icon name="arrow" size={18} />
                 </button>
@@ -531,6 +581,27 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
           </div>
         </section>
       </div>
+
+      {paused && (
+        <Modal onClose={() => setPaused(false)} titleId="pause-title" className="confirm-modal">
+          <strong id="pause-title">Paused</strong>
+          <span className="start-meta">The clock is stopped and the question is hidden.</span>
+          <div className="modal-actions">
+            <button className="primary-btn" onClick={() => setPaused(false)} data-autofocus>
+              Resume
+            </button>
+            <button
+              className="secondary-btn danger"
+              onClick={() => {
+                setPaused(false);
+                requestQuit();
+              }}
+            >
+              Quit quiz
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {quitting && (
         <Modal onClose={() => setQuitting(false)} titleId="quit-title" role="alertdialog" className="confirm-modal">
@@ -552,9 +623,14 @@ function Play({ session, categories, questionTime, onFinish, onQuit }) {
 
 /* -------------------------------------------------------------- Results */
 
-function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel }) {
-  const { title, review, correct, points, avgTime, total } = result;
+function Results({ result, done, goal, firstName, onReplay, onRetryMissed, retryRound, onExit, exitLabel }) {
+  const { title, review, correct, points, avgTime, total, difficulty, bestStreak, newBest, newStreakBest, totalPoints, rankBefore, rankAfter } = result;
+  const [filter, setFilter] = useState("all"); // "all" | "missed"
   const pct = Math.round((correct / total) * 100);
+  const missed = review.filter((r) => !r.correct);
+  const shown = filter === "missed" ? missed : review;
+  const rankDelta = rankBefore != null && rankAfter != null ? rankBefore - rankAfter : 0; // positive = moved up
+  const celebrate = pct >= 80 || newBest;
   const headline =
     pct >= 90
       ? `Outstanding, ${firstName}!`
@@ -566,9 +642,10 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
 
   return (
     <div className="content quiz-view">
+      {celebrate && <Confetti />}
       <div className="results">
         <div className="results-card">
-          <p className="eyebrow">ROUND COMPLETE</p>
+          <p className="eyebrow">ROUND COMPLETE{difficulty && difficulty !== "medium" ? ` · ${difficulty.toUpperCase()}` : ""}</p>
           <div className="result-ring" style={{ "--goal": `${pct}%` }}>
             <div className="ring-label">
               <strong>{correct}</strong>
@@ -576,6 +653,12 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
             </div>
           </div>
           <h1>{headline}</h1>
+          {(newBest || newStreakBest) && (
+            <div className="badge-row">
+              {newBest && <span className="result-badge">🏅 New personal best</span>}
+              {newStreakBest && <span className="result-badge">🔥 Best streak: {bestStreak}</span>}
+            </div>
+          )}
           <p className="subtitle">
             You earned <strong>{points.toLocaleString("en-US")} points</strong> in {title}.
           </p>
@@ -597,13 +680,44 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
             </div>
           </div>
 
-          <p className="goal-note">
-            {done >= goal ? "🎉 Daily goal reached" : `Daily goal: ${done} of ${goal} quizzes done`}
-          </p>
+          {totalPoints != null && (
+            <div className="result-progress">
+              <span>
+                <small>Total points</small>
+                <strong>{totalPoints.toLocaleString("en-US")}</strong>
+              </span>
+              {rankAfter != null && (
+                <span>
+                  <small>Weekly rank</small>
+                  <strong>
+                    #{rankAfter}{" "}
+                    {rankDelta !== 0 && (
+                      <em className={rankDelta > 0 ? "up" : "down"}>
+                        {rankDelta > 0 ? "↑" : "↓"} {Math.abs(rankDelta)}
+                      </em>
+                    )}
+                  </strong>
+                </span>
+              )}
+              {bestStreak >= 2 && (
+                <span>
+                  <small>Best streak</small>
+                  <strong>🔥 {bestStreak}</strong>
+                </span>
+              )}
+            </div>
+          )}
+
+          <p className="goal-note">{done >= goal ? "🎉 Daily goal reached" : `Daily goal: ${done} of ${goal} quizzes done`}</p>
 
           <div className="result-actions">
-            <button className="primary-btn" onClick={onReplay}>
-              Play again
+            {missed.length > 0 && !retryRound && (
+              <button className="primary-btn" onClick={() => onRetryMissed(missed.map((r) => r.id))}>
+                Retry {missed.length} missed <Icon name="refresh" size={18} />
+              </button>
+            )}
+            <button className={missed.length > 0 && !retryRound ? "secondary-btn" : "primary-btn"} onClick={onReplay}>
+              {retryRound ? "Play the full quiz" : "Play again"}
             </button>
             <button className="secondary-btn" onClick={onExit}>
               {exitLabel}
@@ -617,9 +731,19 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
               <p className="eyebrow">REVIEW</p>
               <h2>Your answers</h2>
             </div>
+            {missed.length > 0 && (
+              <div className="seg" role="group" aria-label="Filter answers">
+                <button type="button" className={filter === "all" ? "active" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+                  All
+                </button>
+                <button type="button" className={filter === "missed" ? "active" : ""} aria-pressed={filter === "missed"} onClick={() => setFilter("missed")}>
+                  Missed ({missed.length})
+                </button>
+              </div>
+            )}
           </div>
           <div className="review-list">
-            {review.map((entry) => (
+            {shown.map((entry) => (
               <div className="review-row" key={entry.id}>
                 <span className={`review-mark ${entry.correct ? "good" : "bad"}`}>
                   <Icon name={entry.correct ? "check" : "close"} size={16} />
@@ -631,6 +755,7 @@ function Results({ result, done, goal, firstName, onReplay, onExit, exitLabel })
                       ? entry.options[entry.correctIndex]
                       : `${entry.picked === -1 ? "No answer" : `You said ${entry.options[entry.picked]}`} · Correct: ${entry.options[entry.correctIndex]}`}
                   </small>
+                  {entry.explanation && <small className="review-why">💡 {entry.explanation}</small>}
                 </span>
               </div>
             ))}
