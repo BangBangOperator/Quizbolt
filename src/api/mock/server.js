@@ -4,10 +4,13 @@
 import { bank } from "./bank";
 import { buildBoard, PLAYER_STREAK, START_QUIZZES } from "./leaderboard";
 import { ApiError } from "../client";
+import { QUICK_PLAY_COUNT, DIFFICULTIES, STREAK_STEP, STREAK_CAP, scoreAnswer } from "../../shared/scoring";
+
+// Rules live in src/shared/scoring.js so the real server uses the exact same ones.
+export { QUICK_PLAY_COUNT, DIFFICULTIES, STREAK_STEP, STREAK_CAP };
 
 const slugOf = (name) => name.toLowerCase().replace(/\s+/g, "-");
 
-export const QUICK_PLAY_COUNT = 10;
 
 const categoryMeta = [
   { name: "Science", emoji: "🧪", color: "mint" },
@@ -44,17 +47,6 @@ export function listCategories() {
 /* -------------------------------------------------------------- sessions */
 
 const sessions = new Map(); // id -> { title, questions: [{ id, q, category, options, answer }], answers: {}, result }
-
-// Difficulty is decided here, not in the browser: it changes the clock, how many answers
-// are on screen, and how much a right answer is worth.
-export const DIFFICULTIES = {
-  easy: { time: 1.5, options: 3, mul: 0.75 },
-  medium: { time: 1, options: 4, mul: 1 },
-  hard: { time: 0.6, options: 4, mul: 1.5 },
-};
-
-export const STREAK_STEP = 20; // bonus per extra right answer in a row
-export const STREAK_CAP = 5; // the bonus stops growing after this many steps
 
 const keyed = (category, list) => list.map((item, i) => ({ ...item, category, key: `${slugOf(category)}-${i}`, why: item.why ?? "" }));
 const allQuestions = () => Object.entries(bank).flatMap(([category, list]) => keyed(category, list));
@@ -133,18 +125,17 @@ export function gradeAnswer({ sessionId, questionId, picked, timeLeft }) {
   const correct = picked === question.answer;
 
   // streak: consecutive right answers. The first one pays no bonus, each further one pays more.
-  session.streak = correct ? session.streak + 1 : 0;
-  session.bestStreak = Math.max(session.bestStreak, session.streak);
-  const streakBonus = correct ? Math.min(session.streak - 1, STREAK_CAP) * STREAK_STEP : 0;
-  const speedBonus = correct ? Math.round((left / questionTime) * 100) : 0;
+  const { streak, streakBonus, earned } = scoreAnswer({ correct, streakBefore: session.streak, left, questionTime, mul: session.mul });
+  session.streak = streak;
+  session.bestStreak = Math.max(session.bestStreak, streak);
 
   const grade = {
     correct,
     correctIndex: question.answer,
     explanation: question.why,
-    streak: session.streak,
-    streakBonus: Math.round(streakBonus * session.mul),
-    earned: correct ? Math.round((100 + speedBonus + streakBonus) * session.mul) : 0,
+    streak,
+    streakBonus,
+    earned,
   };
   session.answers[questionId] = { picked, spent: questionTime - left, grade };
   return grade;
