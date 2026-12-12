@@ -2,6 +2,7 @@
 // the database. Every change is also written to the database (rooms + room_members), which is only read
 // back when a room is not in memory (after the server restarts or wakes up). Rooms expire after 6 hours.
 import { AppError } from "./errors.js";
+import { recordAnswer, viewMatch } from "./match.js";
 
 export const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I, so codes are easy to read aloud
 export const CODE_RE = new RegExp(`^[${CODE_CHARS}]{5}$`);
@@ -74,9 +75,13 @@ export function createRoomStore(db) {
         missing.set(room.code, Date.now() + 30_000);
         await db.deleteRoom(room.code);
       } else {
+        for (const p of room.match?.players ?? []) if (p.id === userId) p.left = true; // don't make others wait
         room.members = room.members.filter((m) => m.id !== userId);
         await db.removeRoomMember(room.code, userId);
       }
+    },
+    recordAnswer(sessionId, questionId, grade) {
+      for (const r of rooms.values()) recordAnswer(r.match, sessionId, questionId, grade);
     },
     /** rooms a friend invited this player to, that they have not joined yet */
     invitesFor(userId) {
@@ -87,6 +92,8 @@ export function createRoomStore(db) {
       code: room.code,
       config: room.config,
       host: room.host,
+      isHost: room.hostId === userId,
+      match: viewMatch(room.match, userId),
       members: room.members.map((m) => ({ ...m, isMe: m.id === userId })),
     }),
     sweep() {

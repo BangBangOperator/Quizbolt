@@ -2,6 +2,7 @@
 //   GET  /friends                      -> [{ id, name, initials, color, level, online }]
 //   POST /rooms                        { kind, category?, difficulty? } -> room        (name and initials come from your profile)
 //   GET  /rooms/:code                  -> room                                           (polled every 2 seconds: served from memory)
+//   POST /rooms/:code/start               (creator only, needs 2+ players)
 //   POST /rooms/:code/join | /invite { friendId } | /leave
 // room = { code, config, host, members: [{ id, name, initials, color, isMe }] }
 //
@@ -13,7 +14,9 @@ import { limit } from "./limits.js";
 import { person } from "./people.js";
 import { CODE_RE, normCode } from "./rooms.js";
 import { levelFor } from "../../src/utils/achievements.js";
-import { DIFFICULTIES } from "../../src/shared/scoring.js";
+import { DIFFICULTIES, MAX_ROUNDS_PER_DAY } from "../../src/shared/scoring.js";
+import { buildRound } from "./quiz.js";
+import { assertCanStart, createMatch, seen } from "./match.js";
 
 const ONLINE_MS = 5 * 60_000; // "seen in the last 5 minutes" = online
 const nameFromEmail = (e) => (e ?? "Player").split("@")[0].slice(0, 24);
@@ -60,9 +63,11 @@ export function createSocialRouter({ db, auth, rooms, touch = () => {} }) {
     res.status(201).json(rooms.publish(room, req.user.id));
   });
 
-  router.get("/rooms/:code", limit(120), auth.requireAuth, async (req, res) => {
+  router.get("/rooms/:code", limit(600), auth.requireAuth, async (req, res) => {
     touch(req.user.id);
-    res.json(rooms.publish(await find(req), req.user.id));
+    const room = await find(req);
+    seen(room, req.user.id);
+    res.json(rooms.publish(room, req.user.id));
   });
 
   router.post("/rooms/:code/join", limit(30), auth.requireAuth, async (req, res) => {
@@ -71,6 +76,34 @@ export function createSocialRouter({ db, auth, rooms, touch = () => {} }) {
     const added = await rooms.join(room, who);
     if (added && room.hostId && room.hostId !== who.id) await db.addFriends(room.hostId, who.id); // you met in a room: you are friends now
     res.json(rooms.publish(room, req.user.id));
+  });
+
+  router.post("/rooms/:code/start", limit(20), auth.requireAuth, async (req, res) => {
+    const room = await find(req);
+    const present = assertCanStart(room, req.user.id);
+    if (room.starting) throw new AppError("The quiz is already starting.", { code: "match_running", status: 409 });
+    room.starting = true; // a double click must not start two matches
+    try {
+      const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+      for (const p of present) {
+        if ((await db.countSessionsSince(p.id, since)) >= MAX_ROUNDS_PER_DAY) throw new AppError(`${p.name} has reached today's round limit.`, { code: "daily_limit", status: 429 });
+      }
+      const { difficulty, rules, baseTime, timeLimit, title, questions } = await buildRound(db, room.config);
+      const players = [];
+      // one saved session per player, all with identical questions, so points and history work as in solo play
+      for (const p of present) {
+        const sessionId = await db.createSession({
+          user_id: p.id, title, kind: room.config.kind,
+          config: { kind: room.config.kind, category: room.config.category ?? null, difficulty, questionTime: baseTime },
+          difficulty, multiplier: rules.mul, time_limit: timeLimit, questions,
+        });
+        players.push({ id: p.id, name: p.name, sessionId });
+      }
+      room.match = createMatch({ id: players[0].sessionId, title, difficulty, timeLimit, questions, players });
+      res.status(201).json(rooms.publish(room, req.user.id));
+    } finally {
+      room.starting = false;
+    }
   });
 
   router.post("/rooms/:code/invite", limit(30), auth.requireAuth, async (req, res) => {

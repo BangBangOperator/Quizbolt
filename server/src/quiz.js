@@ -52,7 +52,46 @@ const answerSchema = z.object({
 const expired = () => new AppError("This quiz session has expired. Please start again.", { code: "session_expired", status: 410 });
 const isUuid = (v) => z.string().uuid().safeParse(v).success;
 
-export function createQuizRouter({ db, auth, boards, config }) {
+// picks the questions for a round (used by solo play and by room matches)
+export async function buildRound(db, config) {
+  const categories = await db.listCategories();
+  const nameOf = Object.fromEntries(categories.map((c) => [c.slug, c.name]));
+
+  const difficulty = Object.hasOwn(DIFFICULTIES, config.difficulty) ? config.difficulty : "medium";
+  const rules = DIFFICULTIES[difficulty];
+  const baseTime = [15, 20, 30].includes(config.questionTime) ? config.questionTime : 20;
+  const timeLimit = Math.max(8, Math.round(baseTime * rules.time));
+
+  let rows;
+  let title;
+  if (config.kind === "quick") {
+    rows = await db.questionsByIds(shuffle(await db.questionIds()).slice(0, QUICK_PLAY_COUNT));
+    title = "Quick Play";
+  } else if (config.kind === "retry") {
+    rows = await db.questionsByIds([...new Set(config.ids ?? [])]);
+    if (rows.length === 0) throw new AppError("Nothing to retry.", { code: "not_found", status: 404 });
+    title = "Missed questions";
+  } else {
+    const category = categories.find((c) => c.name === config.category);
+    if (!category) throw new AppError("That category doesn't exist.", { code: "not_found", status: 404 });
+    rows = shuffle(await db.questionsByCategory(category.slug)).slice(0, QUICK_PLAY_COUNT);
+    title = `${category.name} quiz`;
+  }
+  if (rows.length === 0) throw new AppError("No questions are available right now.", { code: "not_found", status: 404 });
+
+  const questions = shuffle(rows).map((row) => {
+    // the first option in the database is the right one; shuffle so position never leaks
+    let options = shuffle(row.options.map((text, i) => ({ text, correct: i === 0 })));
+    if (rules.options < options.length) {
+      const drop = options.findIndex((o) => !o.correct); // easy mode removes one wrong answer
+      options = options.filter((_, i) => i !== drop);
+    }
+    return { id: row.id, q: row.q, category: nameOf[row.category_slug] ?? row.category_slug, options: options.map((o) => o.text), answer: options.findIndex((o) => o.correct), why: row.why };
+  });
+  return { difficulty, rules, baseTime, timeLimit, title, questions };
+}
+
+export function createQuizRouter({ db, auth, boards, config, onAnswer = () => {} }) {
   const router = Router();
 
   async function loadSession(req) {
@@ -80,40 +119,7 @@ export function createQuizRouter({ db, auth, boards, config }) {
     if (recent >= MAX_ROUNDS_PER_DAY) {
       throw new AppError(`You've played ${MAX_ROUNDS_PER_DAY} rounds in the last 24 hours. Take a break and come back later!`, { code: "daily_limit", status: 429 });
     }
-    const categories = await db.listCategories();
-    const nameOf = Object.fromEntries(categories.map((c) => [c.slug, c.name]));
-
-    const difficulty = Object.hasOwn(DIFFICULTIES, config.difficulty) ? config.difficulty : "medium";
-    const rules = DIFFICULTIES[difficulty];
-    const baseTime = [15, 20, 30].includes(config.questionTime) ? config.questionTime : 20;
-    const timeLimit = Math.max(8, Math.round(baseTime * rules.time));
-
-    let rows;
-    let title;
-    if (config.kind === "quick") {
-      rows = await db.questionsByIds(shuffle(await db.questionIds()).slice(0, QUICK_PLAY_COUNT));
-      title = "Quick Play";
-    } else if (config.kind === "retry") {
-      rows = await db.questionsByIds([...new Set(config.ids ?? [])]);
-      if (rows.length === 0) throw new AppError("Nothing to retry.", { code: "not_found", status: 404 });
-      title = "Missed questions";
-    } else {
-      const category = categories.find((c) => c.name === config.category);
-      if (!category) throw new AppError("That category doesn't exist.", { code: "not_found", status: 404 });
-      rows = shuffle(await db.questionsByCategory(category.slug)).slice(0, QUICK_PLAY_COUNT);
-      title = `${category.name} quiz`;
-    }
-    if (rows.length === 0) throw new AppError("No questions are available right now.", { code: "not_found", status: 404 });
-
-    const questions = shuffle(rows).map((row) => {
-      // the first option in the database is the right one; shuffle so position never leaks
-      let options = shuffle(row.options.map((text, i) => ({ text, correct: i === 0 })));
-      if (rules.options < options.length) {
-        const drop = options.findIndex((o) => !o.correct); // easy mode removes one wrong answer
-        options = options.filter((_, i) => i !== drop);
-      }
-      return { id: row.id, q: row.q, category: nameOf[row.category_slug] ?? row.category_slug, options: options.map((o) => o.text), answer: options.findIndex((o) => o.correct), why: row.why };
-    });
+    const { difficulty, rules, baseTime, timeLimit, title, questions } = await buildRound(db, config);
 
     const id = await db.createSession({
       user_id: req.user.id,
@@ -167,6 +173,7 @@ export function createQuizRouter({ db, auth, boards, config }) {
       best_streak: Math.max(session.best_streak, streak),
       last_answer_at: new Date().toISOString(),
     });
+    onAnswer(session.id, questionId, grade);
     res.json(grade);
   });
 

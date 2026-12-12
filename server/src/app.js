@@ -12,6 +12,7 @@ import { createTtlCache } from "./cache.js";
 import { createSocialRouter } from "./social.js";
 import { createRoomStore } from "./rooms.js";
 import { createPresence } from "./presence.js";
+import { recordAnswer } from "./match.js";
 
 // Builds the Express app. `db` and `config` are passed in (not imported) so tests can plug in fakes.
 export function createApp({ db, config }) {
@@ -62,7 +63,7 @@ export function createApp({ db, config }) {
   });
 
   app.use(createAccountsRouter({ db, auth, config, touch })); // Part 4/5: sign up, log in, profile, progress
-  app.use(createQuizRouter({ db, auth, boards, config })); // Part 3: categories, quiz sessions, search
+  app.use(createQuizRouter({ db, auth, boards, config, onAnswer: (...a) => rooms.recordAnswer(...a) })); // Part 3: categories, quiz sessions, search
   app.use(createLeaderboardRouter({ db, auth, boards, rooms })); // Part 6: leaderboard and notifications
   app.use(createSocialRouter({ db, auth, rooms, touch })); // Part 7: friends and rooms
 

@@ -104,5 +104,6 @@ export const getFriends = live(() => get("/friends"), () => request(() => server
 export const createRoom = live((config) => post("/rooms", config), (config, host) => request(() => server.createRoom(config, host)));
 export const getRoom = live((code) => get(`/rooms/${enc(code)}`), (code) => request(() => server.getRoom({ code }), { latency: 80 }));
 export const joinRoom = live((code) => post(`/rooms/${enc(code)}/join`), (code, me) => request(() => server.joinRoom({ code }, me)));
+export const startMatch = live((code) => post(`/rooms/${enc(code)}/start`), () => request(() => { throw new Error("Playing together needs the server (set VITE_API_URL)."); }));
 export const inviteFriend = live((code, friendId) => post(`/rooms/${enc(code)}/invite`, { friendId }), (code, friendId) => request(() => server.inviteFriend({ code, friendId }), { latency: 150 }));
 export const leaveRoom = live((code) => post(`/rooms/${enc(code)}/leave`), (code) => request(() => server.leaveRoom({ code }), { latency: 80 }));

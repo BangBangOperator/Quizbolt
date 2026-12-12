@@ -8,9 +8,9 @@ import { RowsSkeleton } from "@/components/Skeleton";
 import { useApp } from "@/context/AppContext";
 import { useCatalog } from "@/context/CatalogContext";
 import { useToast } from "@/context/ToastContext";
-import { createRoom, getFriends, getRoom, inviteFriend, joinRoom, leaveRoom } from "@/api";
+import { createRoom, getFriends, getRoom, inviteFriend, joinRoom, leaveRoom, startMatch, isLive } from "@/api";
 import { useAsync } from "@/hooks/useAsync";
-import { quizPath } from "@/utils/categories";
+import RoomMatch from "@/pages/RoomMatch";
 
 const CODE_RE = /^[A-Z0-9]{5}$/;
 
@@ -109,7 +109,7 @@ function RoomHome() {
               </button>
             </div>
             <p id="join-hint" className={`field-hint${joinError ? " error" : ""}`} role={joinError ? "alert" : undefined}>
-              {joinError || "Try QUIZ1 to join Noah's demo room."}
+              {joinError || (isLive ? "Ask the host for the code." : "Try QUIZ1 to join Noah's demo room.")}
             </p>
           </form>
         </section>
@@ -162,6 +162,8 @@ function RoomView({ code }) {
   const [invited, setInvited] = useState([]);
   const friends = useAsync(() => getFriends(), []);
   const left = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const [dismissed, setDismissed] = useState(null); // a finished match you have closed
 
   const load = useCallback(async () => {
     if (left.current) return;
@@ -174,10 +176,10 @@ function RoomView({ code }) {
     }
   }, [code]);
 
-  // the lobby refreshes every 2 seconds, so friends appear as they join
+  // refresh every second, so joins, the start and answers show up on every screen
   useEffect(() => {
     load();
-    const id = setInterval(load, 2000);
+    const id = setInterval(load, 1000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -207,13 +209,24 @@ function RoomView({ code }) {
     }
   }
 
+  async function start() {
+    setStarting(true);
+    try {
+      setRoom(await startMatch(code));
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setStarting(false);
+    }
+  }
+
   async function leave() {
     left.current = true;
     await leaveRoom(code).catch(() => {});
     navigate("/friends", { replace: true });
   }
 
-  if (error && !room) {
+  if (error && (!room || error.code === "not_found")) {
     return (
       <div className="content lb-page">
         <ErrorState title="Room not found" error={error} onRetry={load}>
@@ -232,6 +245,10 @@ function RoomView({ code }) {
     );
   }
 
+  if (room.match && room.match.id !== dismissed) {
+    return <RoomMatch key={room.match.id} match={room.match} config={room.config} onClose={() => setDismissed(room.match.id)} onLeave={leave} />;
+  }
+
   const level = DIFFICULTY_OPTIONS.find((o) => o.id === room.config.difficulty)?.label ?? "Medium";
   const topic = room.config.kind === "quick" ? "Quick Play" : room.config.category;
 
@@ -241,7 +258,7 @@ function RoomView({ code }) {
         <div>
           <p className="eyebrow">ROOM</p>
           <h1>{topic} · {level}</h1>
-          <p className="subtitle">Hosted by {room.host}. Start when everyone is in.</p>
+          <p className="subtitle">Hosted by {room.host}. {room.members.length < 2 ? "Waiting for another player to join…" : room.isHost ? "Start when everyone is in." : "Waiting for the host to start."}</p>
         </div>
         <button className="room-code" onClick={copy} aria-label={`Room code ${code.split("").join(" ")}. Press to copy`}>
           <small>CODE</small>
@@ -268,9 +285,11 @@ function RoomView({ code }) {
             ))}
           </div>
           <div className="room-actions">
-            <button className="primary-btn" onClick={() => navigate(quizPath(room.config))}>
-              Start quiz <Icon name="arrow" size={18} />
-            </button>
+            {room.isHost && (
+              <button className="primary-btn" onClick={start} disabled={starting || room.members.length < 2}>
+                {room.members.length < 2 ? "Need 2 players" : starting ? "Starting…" : "Start quiz"} <Icon name="arrow" size={18} />
+              </button>
+            )}
             <button className="secondary-btn" onClick={leave}>
               Leave room
             </button>
