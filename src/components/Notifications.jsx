@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@/components/Icon";
 import { RowsSkeleton } from "@/components/Skeleton";
 import ErrorState from "@/components/ErrorState";
-import { getLeaderboard, getNotifications } from "@/api";
+import { getLeaderboard, getNotifications, isLive } from "@/api";
 import { useAsync } from "@/hooks/useAsync";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/context/AppContext";
@@ -14,6 +14,7 @@ export default function Notifications() {
   const { prefs, points, quizzesDone, initials, streak } = useApp();
   const navigate = useNavigate();
   const { data, error, loading, reload } = useAsync(async () => {
+    if (isLive) return getNotifications({ streak }); // the server knows your rank
     // the rank notification shows the real position on this week's board
     const board = await getLeaderboard({ period: "week", scope: "everyone", points, quizzesDone, initials }).catch(() => null);
     return getNotifications({ rank: board?.me.rank, move: board?.me.move ?? 0, streak });

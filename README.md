@@ -41,6 +41,14 @@ src/
 
 Styling is one hand-written `src/index.css` (Tailwind is only used for its base reset).
 
+## Connecting the backend (in progress)
+
+Quiz data (topics, rounds, answers, search) now comes from the Express server in `server/` when
+`VITE_API_URL` is set; `npm run dev` defaults to `http://localhost:3001`. Start both:
+`npm run dev` here and `npm run dev` inside `server/`. Set `VITE_API_URL=` (empty) to use the in-browser
+mock again. **Playing needs an account** (sign up or log in); points, history and achievements are saved to it.
+Still mocked: leaderboard, notifications, friends and rooms.
+
 ## Connecting a real backend
 
 Every function in `src/api/index.js` is async and returns plain JSON, so replacing a body with a `fetch()`

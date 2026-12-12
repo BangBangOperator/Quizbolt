@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/Icon";
 import { DIFFICULTY_OPTIONS } from "@/components/DifficultyPicker";
 import { useApp } from "@/context/AppContext";
-import { logIn, requestPasswordReset, signUp } from "@/api";
+import { logIn, requestPasswordReset, setNewPassword, signUp } from "@/api";
 
 function AuthShell({ title, subtitle, children, footer }) {
   return (
@@ -77,7 +77,9 @@ function useSubmit() {
 export function Login() {
   const { signIn } = useApp();
   const navigate = useNavigate();
-  const from = useLocation().state?.from ?? "/";
+  const location = useLocation();
+  const from = location.state?.from ?? "/";
+  const locked = Boolean(location.state?.locked);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const { busy, error, run } = useSubmit();
@@ -94,7 +96,7 @@ export function Login() {
   return (
     <AuthShell
       title="Welcome back"
-      subtitle="Sign in to pick up where you left off."
+      subtitle={locked ? "Sign in or create an account to play and keep your progress." : "Sign in to pick up where you left off."}
       footer={
         <>
           New here? <Link to="/signup">Create an account</Link>
@@ -109,7 +111,7 @@ export function Login() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <p className="auth-footer"><Link to="/">Continue as guest</Link></p>
+      <p className="auth-footer"><Link to="/">Browse without signing in</Link></p>
     </AuthShell>
   );
 }
@@ -182,13 +184,77 @@ export function Forgot() {
     <AuthShell title="Reset your password" subtitle="Enter your email and we'll send you a reset link." footer={<Link to="/login">Back to sign in</Link>}>
       {sent ? (
         <p className="auth-sent" role="status">
-          If an account exists for <strong>{email}</strong>, a reset link is on its way. (This demo doesn't send real emails.)
+          If an account exists for <strong>{email}</strong>, a reset link is on its way. 
         </p>
       ) : (
         <form onSubmit={submit} noValidate>
           <Field id="fp-email" label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" error={error} autoFocus />
           <button className="primary-btn auth-submit" type="submit" disabled={busy || !email}>
             {busy ? "Sending…" : "Send reset link"}
+          </button>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
+// Where the reset email's link lands. Supabase puts a short-lived token in the address (#access_token=...&type=recovery).
+export function ResetPassword() {
+  // read the token once, then take it out of the address bar so it doesn't stay in the browser history
+  const [token] = useState(() => {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    return params.get("type") === "recovery" ? params.get("access_token") : null;
+  });
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [done, setDone] = useState(false);
+  const { busy, error, run } = useSubmit();
+  const weak = password.length > 0 && password.length < 8;
+  const mismatch = confirm.length > 0 && confirm !== password;
+
+  function submit(e) {
+    e.preventDefault();
+    run(async () => {
+      try {
+        await setNewPassword({ token, password });
+      } catch (err) {
+        if (err.code === "invalid_token") throw new Error("This reset link has expired. Please request a new one.", { cause: err });
+        throw err;
+      }
+      setDone(true);
+    });
+  }
+
+  if (!token) {
+    return (
+      <AuthShell title="Link not valid" subtitle="This reset link is missing, already used, or has expired." footer={<Link to="/login">Back to sign in</Link>}>
+        <Link className="primary-btn auth-submit" to="/forgot-password">
+          Request a new link
+        </Link>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell title="Choose a new password" subtitle="Use at least 8 characters." footer={<Link to="/login">Back to sign in</Link>}>
+      {done ? (
+        <>
+          <p className="auth-sent" role="status">
+            Your password is updated. You can sign in with it now.
+          </p>
+          <Link className="primary-btn auth-submit" to="/login">
+            Go to sign in
+          </Link>
+        </>
+      ) : (
+        <form onSubmit={submit} noValidate>
+          <Field id="rp-password" label="New password" type="password" value={password} onChange={setPassword} autoComplete="new-password" error={weak ? "Use at least 8 characters." : error} autoFocus />
+          <Field id="rp-confirm" label="Confirm password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" error={mismatch ? "The passwords don't match." : ""} />
+          <button className="primary-btn auth-submit" type="submit" disabled={busy || password.length < 8 || password !== confirm}>
+            {busy ? "Saving…" : "Save new password"}
           </button>
         </form>
       )}

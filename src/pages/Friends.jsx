@@ -257,11 +257,11 @@ function RoomView({ code }) {
           <div className="review-list" aria-live="polite">
             {room.members.map((m) => (
               <div className="review-row" key={m.id}>
-                <span className={`avatar ${m.id === "me" ? "avatar-j" : ""}`} style={m.color ? { backgroundColor: m.color } : undefined}>
-                  {m.id === "me" ? initials : m.initials}
+                <span className={`avatar ${(m.isMe || m.id === "me") ? "avatar-j" : ""}`} style={m.color ? { backgroundColor: m.color } : undefined}>
+                  {(m.isMe || m.id === "me") ? initials : m.initials}
                 </span>
                 <span className="review-copy">
-                  <strong>{m.id === "me" ? `${name} (you)` : m.name}</strong>
+                  <strong>{(m.isMe || m.id === "me") ? `${name} (you)` : m.name}</strong>
                   <small>{m.name === room.host ? "Host" : "Ready"}</small>
                 </span>
               </div>

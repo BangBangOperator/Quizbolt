@@ -38,7 +38,7 @@ export function titleFor(pathname) {
   if (pathname.startsWith("/profile")) return page("Profile");
   if (pathname === "/login") return page("Sign in");
   if (pathname === "/signup") return page("Create account");
-  if (pathname === "/forgot-password") return page("Reset password");
+  if (pathname === "/forgot-password" || pathname === "/reset-password") return page("Reset password");
   if (pathname === "/welcome") return page("Welcome");
   return page("Page not found");
 }

@@ -69,11 +69,6 @@ export default function Profile() {
         </div>
       </section>
 
-      {!account && (
-        <p className="guest-note">
-          You're playing as a guest. <Link to="/signup">Create an account</Link> to keep your name across devices once the backend is connected.
-        </p>
-      )}
       {account && <p className="guest-note">Signed in as <strong>{account.email}</strong></p>}
 
       {history.length === 0 ? (

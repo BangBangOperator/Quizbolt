@@ -6,7 +6,9 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3001),
   SUPABASE_URL: z.string().url("SUPABASE_URL must look like https://xxxx.supabase.co"),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(10, "SUPABASE_SERVICE_ROLE_KEY is missing"),
+  SUPABASE_ANON_KEY: z.string().optional(), // publishable key: login, token refresh, password reset
   SUPABASE_JWT_SECRET: z.string().optional(),
+  MIN_ANSWER_MS: z.coerce.number().int().min(0).default(500), // fastest believable gap between two answers
   FRONTEND_ORIGIN: z.string().default("http://localhost:5173"),
 });
 

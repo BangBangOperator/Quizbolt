@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Link, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Icon } from "@/components/Icon";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
@@ -19,10 +19,17 @@ import NotFound from "@/pages/NotFound";
 import Profile from "@/pages/Profile";
 import Achievements from "@/pages/Achievements";
 import Friends from "@/pages/Friends";
-import { Forgot, Login, Signup, Welcome } from "@/pages/Auth";
+import { Forgot, Login, ResetPassword, Signup, Welcome } from "@/pages/Auth";
 
 // these pages have no sidebar or top bar
-const AUTH_PATHS = ["/login", "/signup", "/forgot-password", "/welcome"];
+const AUTH_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/welcome"];
+
+// Playing (and everything tied to progress) needs an account. Guests are sent to log in, then back here.
+function RequireAuth({ children }) {
+  const { account } = useApp();
+  const { pathname, search } = useLocation();
+  return account ? children : <Navigate to="/login" replace state={{ from: pathname + search, locked: true }} />;
+}
 
 // The app shell: theme + layout + routes. Data and state live in the contexts (see src/context).
 export default function App() {
@@ -45,6 +52,7 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
             <Route path="/forgot-password" element={<Forgot />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/welcome" element={<Welcome />} />
           </Routes>
         </ToastProvider>
@@ -64,13 +72,13 @@ export default function App() {
               <div key={pathname} className="page-fade">
               <Routes>
                 <Route path="/" element={<Home />} />
-                <Route path="/quiz/:slug?" element={<QuizPage />} />
+                <Route path="/quiz/:slug?" element={<RequireAuth><QuizPage /></RequireAuth>} />
                 <Route path="/categories" element={<Categories />} />
-                <Route path="/leaderboard" element={<Leaderboard />} />
+                <Route path="/leaderboard" element={<RequireAuth><Leaderboard /></RequireAuth>} />
                 <Route path="/settings" element={<Settings />} />
-                <Route path="/profile" element={<Profile />} />
-                <Route path="/achievements" element={<Achievements />} />
-                <Route path="/friends/:code?" element={<Friends />} />
+                <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+                <Route path="/achievements" element={<RequireAuth><Achievements /></RequireAuth>} />
+                <Route path="/friends/:code?" element={<RequireAuth><Friends /></RequireAuth>} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
               </div>

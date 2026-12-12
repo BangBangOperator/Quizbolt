@@ -12,6 +12,10 @@ export const DIFFICULTIES = {
   hard: { time: 0.6, options: 4, mul: 1.5 },
 };
 
+// Fair-play limits (enforced by the server, in server/src/quiz.js and finish_round()).
+export const DAILY_POINT_CAP = 20000; // most points a player can earn per UTC day; a perfect hard round is about 4,000
+export const MAX_ROUNDS_PER_DAY = 60; // most rounds a player can start in any 24 hours
+
 export const STREAK_STEP = 20; // bonus per extra right answer in a row
 export const STREAK_CAP = 5; // the bonus stops growing after this many steps
 

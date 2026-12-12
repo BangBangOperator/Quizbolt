@@ -284,7 +284,7 @@ export default function Settings() {
             )}
             {account && (
               <>
-                <Row icon="trash" tint="rose" title="Delete account" text={`Removes ${account.email} and clears your progress on this device.`}>
+                <Row icon="trash" tint="rose" title="Delete account" text={`Removes ${account.email} and all of its progress.`}>
                   {!deleting && (
                     <button type="button" className="secondary-btn small danger" onClick={() => setDeleting(true)}>
                       Delete
@@ -308,8 +308,7 @@ export default function Settings() {
                           setBusyDelete(true);
                           try {
                             await deleteAccount(account.email);
-                            onResetProgress();
-                            signOut();
+                            signOut(); // also forgets this device's progress
                             toast.success("Account deleted");
                           } catch {
                             toast.error("Couldn't delete your account. Try again.");

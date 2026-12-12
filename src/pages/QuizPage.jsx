@@ -12,7 +12,7 @@ import { useApp } from "@/context/AppContext";
 import { useCatalog } from "@/context/CatalogContext";
 import { useToast } from "@/context/ToastContext";
 import { useOpenCategories } from "@/hooks/useNavigation";
-import { QUICK_PLAY_COUNT, completeSession, getLeaderboard, startSession, submitAnswer } from "@/api";
+import { QUICK_PLAY_COUNT, completeSession, getLeaderboard, isLive, startSession, submitAnswer } from "@/api";
 import { cue } from "@/utils/feedback";
 import { ACHIEVEMENTS, deriveStats, unlockedIds } from "@/utils/achievements";
 import { todayKey } from "@/utils/format";
@@ -76,6 +76,7 @@ function QuizLoading({ label = "Loading your questions…" }) {
 function QuizFlow({ autoStart }) {
   const { categories } = useCatalog();
   const { quizzesDone: done, dailyGoal: goal, prefs, firstName, completeQuiz, points, best, initials, history, unlocked } = useApp();
+  const toast = useToast();
   const questionTime = prefs.questionTime;
   const onSeeAll = useOpenCategories();
   const navigate = useNavigate();
@@ -139,15 +140,27 @@ function QuizFlow({ autoStart }) {
     if (!pointsApplied.current) {
       pointsApplied.current = true; // a retry after a lost response must not pay out twice
       // what changed because of this round: a new personal best, and the move up (or down) the board
-      const board = (p) => getLeaderboard({ period: "week", scope: "everyone", points: p, quizzesDone: done, initials }).then((b) => b.me.rank);
-      const ranks = await Promise.all([board(points), board(points + res.points)]).catch(() => null);
-      extra = {
-        newBest: res.points > best.points && best.points > 0,
-        newStreakBest: res.bestStreak > best.streak && res.bestStreak >= 3,
-        totalPoints: points + res.points,
-        rankBefore: ranks?.[0] ?? null,
-        rankAfter: ranks?.[1] ?? null,
-      };
+      if (isLive) {
+        // the server already worked all of this out when it saved the round
+        extra = {
+          newBest: Boolean(res.newBest),
+          newStreakBest: Boolean(res.newStreakBest),
+          totalPoints: res.totalPoints ?? points + res.points,
+          rankBefore: res.rankBefore ?? null,
+          rankAfter: res.rankAfter ?? null,
+        };
+        if (res.capped) toast.info("You've reached today's point limit, so this round earned fewer points. Come back tomorrow!", { duration: 6000 });
+      } else {
+        const board = (p) => getLeaderboard({ period: "week", scope: "everyone", points: p, quizzesDone: done, initials }).then((b) => b.me.rank);
+        const ranks = await Promise.all([board(points), board(points + res.points)]).catch(() => null);
+        extra = {
+          newBest: res.points > best.points && best.points > 0,
+          newStreakBest: res.bestStreak > best.streak && res.bestStreak >= 3,
+          totalPoints: points + res.points,
+          rankBefore: ranks?.[0] ?? null,
+          rankAfter: ranks?.[1] ?? null,
+        };
+      }
       const cats = {};
       for (const r of res.review) {
         cats[r.category] ??= [0, 0];
@@ -155,9 +168,14 @@ function QuizFlow({ autoStart }) {
         cats[r.category][1] += 1;
       }
       const entry = { t: Date.now(), day: todayKey(), title: res.title, kind: phase.config.kind, config: autoStart ? { kind: autoStart.kind, ...(autoStart.category ? { category: autoStart.category } : {}) } : null, difficulty: res.difficulty, correct: res.correct, total: res.total, points: res.points, bestStreak: res.bestStreak, avgTime: res.avgTime, cats };
-      const before = new Set(unlockedIds(deriveStats(history, best)));
-      const after = unlockedIds(deriveStats([...history, entry], { points: Math.max(best.points, res.points), streak: Math.max(best.streak, res.bestStreak) }));
-      const newlyUnlocked = after.filter((id) => !before.has(id) && !unlocked[id]);
+      let newlyUnlocked;
+      if (isLive) {
+        newlyUnlocked = res.newlyUnlocked ?? []; // the server decides achievements when it saves the round
+      } else {
+        const before = new Set(unlockedIds(deriveStats(history, best)));
+        const after = unlockedIds(deriveStats([...history, entry], { points: Math.max(best.points, res.points), streak: Math.max(best.streak, res.bestStreak) }));
+        newlyUnlocked = after.filter((id) => !before.has(id) && !unlocked[id]);
+      }
       extra.newlyUnlocked = newlyUnlocked;
       completeQuiz({ points: res.points, bestStreak: res.bestStreak, entry, newlyUnlocked });
       cue("finish", prefs);

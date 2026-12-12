@@ -5,7 +5,7 @@ import { useApp } from "@/context/AppContext";
 import { navItems } from "@/utils/nav";
 
 export default function Sidebar({ navActive }) {
-  const { sidebarOpen, setSidebarOpen, name, initials, level, streak } = useApp();
+  const { sidebarOpen, setSidebarOpen, name, initials, level, streak, account } = useApp();
   const navigate = useNavigate();
   return (
     <aside className="sidebar" id="app-sidebar" inert={!sidebarOpen}>
@@ -44,11 +44,11 @@ export default function Sidebar({ navActive }) {
         </div>
       </div>
       <div className="sidebar-footer">
-        <button className="profile-mini" onClick={() => navigate("/profile")} aria-label="Open your profile">
+        <button className="profile-mini" onClick={() => navigate(account ? "/profile" : "/login")} aria-label={account ? "Open your profile" : "Sign in"}>
           <span className="avatar avatar-j">{initials}</span>
           <span>
             <strong>{name}</strong>
-            <small>Level {level}</small>
+            <small>{account ? `Level ${level}` : "Sign in to play"}</small>
           </span>
           <span className="more">•••</span>
         </button>

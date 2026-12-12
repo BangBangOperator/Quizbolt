@@ -5,12 +5,23 @@ import compression from "compression";
 import rateLimit from "express-rate-limit";
 import { createAuth } from "./auth.js";
 import { AppError, errorHandler, notFoundHandler } from "./errors.js";
+import { createQuizRouter } from "./quiz.js";
+import { createAccountsRouter } from "./accounts.js";
+import { createLeaderboardRouter } from "./leaderboard.js";
+import { createTtlCache } from "./cache.js";
+import { createSocialRouter } from "./social.js";
+import { createRoomStore } from "./rooms.js";
+import { createPresence } from "./presence.js";
 
 // Builds the Express app. `db` and `config` are passed in (not imported) so tests can plug in fakes.
 export function createApp({ db, config }) {
   const app = express();
   const auth = createAuth(config);
   app.locals.auth = auth;
+  const rooms = createRoomStore(db); // open rooms, kept in memory (see rooms.js)
+  app.locals.rooms = rooms;
+  const touch = createPresence(db);
+  const boards = createTtlCache(20_000); // leaderboards, kept for 20 seconds (see leaderboard.js)
 
   app.set("trust proxy", 1); // Render sits behind one proxy; needed for the real client IP
   app.use(helmet());
@@ -50,7 +61,10 @@ export function createApp({ db, config }) {
     res.status(dbOk ? 200 : 503).json({ ok: dbOk, db: dbOk, uptime: Math.round(process.uptime()) });
   });
 
-  // Part 3 and later add their routes here.
+  app.use(createAccountsRouter({ db, auth, config, touch })); // Part 4/5: sign up, log in, profile, progress
+  app.use(createQuizRouter({ db, auth, boards, config })); // Part 3: categories, quiz sessions, search
+  app.use(createLeaderboardRouter({ db, auth, boards, rooms })); // Part 6: leaderboard and notifications
+  app.use(createSocialRouter({ db, auth, rooms, touch })); // Part 7: friends and rooms
 
   app.use(notFoundHandler);
   app.use(errorHandler);
