@@ -12,7 +12,6 @@ import { createTtlCache } from "./cache.js";
 import { createSocialRouter } from "./social.js";
 import { createRoomStore } from "./rooms.js";
 import { createPresence } from "./presence.js";
-import { recordAnswer } from "./match.js";
 
 // Builds the Express app. `db` and `config` are passed in (not imported) so tests can plug in fakes.
 export function createApp({ db, config }) {
